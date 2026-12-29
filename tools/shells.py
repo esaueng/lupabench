@@ -439,7 +439,7 @@ class Skin:
     def crossing(self, a, b):
         """Points along the curve on which two faces meet, or None if they do not."""
         cells = [cell for cell in blends.shared(a.surface, b.surface) if not self.only_joined(a.surface, b.surface, cell)]
-        if not cells:
+        if not cells or self.only_touching(a.surface, b.surface) or self.only_touching(b.surface, a.surface):
             return None
         cells, wide, out, count = [solid.grown(cell, self.fine) for cell in cells], math.inf, [], 0
         most, rough = (FEW_CELLS, VERY_ROUGH) if a.surface.kind == b.surface.kind == "ruled" else (CELLS, ROUGH)
@@ -506,6 +506,43 @@ class Skin:
                        for k in (1, -1)):
                     return True
         return False
+
+    def only_touching(self, ring, flat):
+        """Does a ring only touch a plane from inside, at one point, with its faces on one side of a line through it and those of the plane on
+        the other side? So it is where the rounding of a floor goes on around a corner. With faces of both on one side it is not clear: a plane
+        that is only a little further in cuts off much more than that, since the two are almost parallel there."""
+        if ring.kind != "turned" or ring.shape[0] != "circle" or flat.kind != "plane" or abs(dot(ring.way, flat.way)) > 1e-12:
+            return False
+        _, (r, h), least = ring.shape
+        # The ring can be far along its axis, and a plane that leans a little is elsewhere there.
+        middle, size = at(ring.origin, (h, ring.way)), r + least
+        far = flat.far(middle)
+        if r <= 0 or abs(abs(far) - size) > self.fine:
+            return False
+        spot, across = at(middle, (-far, flat.way)), unit(cross(ring.way, flat.way))
+        # So far from there the two are clearly apart.
+        near = math.sqrt(20 * size * self.step)
+        if any(flat in (a, b) and ring not in (a, b) and (a if b is flat else b).close(spot) <= near for a, b in self.edges.others):
+            return False
+        seams = [seam for seam in self.seams if any(ray.sheet.surface is flat for ray in seam.rays)] + self.odd
+        pieces = self.having(ring)
+        for way in across, tuple(-c for c in across):
+            if (pieces and all(in_front(piece, spot, way, self.fine) for piece in pieces)
+                    and not any(self.reaches(seam, spot, near, way) for seam in seams)
+                    and all(self.on(flat, side, at(spot, (0.75 * near * math.cos(t), way), (0.75 * near * math.sin(t), ring.way))) is False
+                            for t in (-0.8, 0, 0.8) for side in (1, -1))):
+                return True
+        return False
+
+    def reaches(self, seam, spot, near, way):
+        """May a seam that is close to a point go past it in this direction?"""
+        if seam.off(spot) > near:
+            return False
+        if seam.curve.round:
+            return True
+        t = seam.curve.view.turn(spot)
+        ends = (seam.curve.place(min(max(k, seam.low), seam.high)) for k in (t - near, t + near))
+        return any(dot(minus(end, spot), way) > 10 * self.fine for end in ends)
 
     def having(self, surface):
         """The pieces with a face on a surface."""

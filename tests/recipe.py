@@ -1339,21 +1339,25 @@ class Shells(unittest.TestCase):
             anywhere = lambda: (draw.uniform(-9, 49), draw.uniform(-9, 39), draw.uniform(-9, 21))
             compare(body, [near() if k % 3 else anywhere() for k in range(500)], there, (pocket, big, small, wall))
 
-    def test_a_plane_that_cuts_a_little_off_a_ring(self):
-        """It only touches the ring if it does so where the ring is, which can be far along its axis. The first one leans a little and cuts off a
-        nanometre there, so it leaves a face. The others are straight, and how far up they are counts for nothing."""
-        for high, start, leans, spot in (1000, 25, "-1 / 1000000000000", 23.9999999995), (1_000_000, "24.99999995", 0, 23.999999975):
-            ring_ = step("block", "new", ring(20, high, 10)) | dict(type="revolve", axis=dict(point=[0, 0], direction=[0, 1]), to=360)
-            ring_["sketch"] = ring_["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1]))
-            flat = step("flat", "cut", box(-50, high - 100, 50, high + 100)) | {"from": float(start), "to": 60}
-            flat["sketch"] = flat["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[0, 1, 0], y=[leans, 0, 1]))
-            body = Body(steps.design(one(ring_, flat, hollow(1))))
-            # It is closer than the thickness to that face, straight across it.
-            self.assertIsNot(body.side((spot, 0, high)), False, high)
-        for h, r in (0, 1000), (900, 100), (0, 1_000_000), (1_000_000, 0):
-            round_ = blends.Surface("turned", (0, 0, h), (0, 0, 1), ("circle", (20, r), 5))
-            for x, way, touches in (25, 1, True), (-25, -1, True), (25 - 2e-8, 1, False), (15, 1, False), (25 + 2e-8, 1, False):
-                self.assertIs(blends.touching(blends.Surface("plane", (x, 0, 0), (way, 0, 0)), round_), touches, (h, x))
+    def test_a_plane_that_almost_only_touches_a_ring(self):
+        """If it cuts off a nanometre, the faces end much earlier than that. So it is not clear what is in the wall, however little it is."""
+        def turned(high):
+            out = step("block", "new", ring(20, high, 10)) | dict(type="revolve", axis=dict(point=[0, 0], direction=[0, 1]), to=360)
+            return out | {"sketch": out["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1]))}
+
+        def beside(kind, high, start, low, leans=0):
+            """A block from about x = 25 on, and from this y on."""
+            out = step("flat", kind, box(low, high - 100, 50, high + 100)) | {"from": float(start), "to": 60}
+            return out | {"sketch": out["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[0, 1, 0], y=[leans, 0, 1]))}
+
+        # The first plane leans a little. The point is closer than the thickness to the face that is cut, straight across it.
+        for high, start, leans, x in (1000, 25, "-1 / 1000000000000", 23.9999999995), (1_000_000, "24.99999995", 0, 23.999999975):
+            body = Body(steps.design(one(turned(high), beside("cut", high, start, -50, leans), hollow(1))))
+            self.assertIsNot(body.side((x, 0, high)), False, high)
+        # A block that is joined goes on beyond the ring, and its hollow begins one thickness further in. Its face can end beside the ring.
+        for high, start, low in (1_000_000, 24.999999997, -50), (0, 24.999999999999, -50), (0, 25, -50), (0, 24.999999999999, -1e-6), (0, 25, 0):
+            body = Body(steps.design(one(turned(high), beside("join", high, start, low), hollow(0.001))))
+            self.assertIsNot(body.side((25.0005, 1e-7, high)), False, (high, start, low))
 
     def test_an_open_rounding_that_goes_around_a_corner(self):
         """Nobody has said what is beside an open face that goes on smoothly, also where it does so in a ring."""
