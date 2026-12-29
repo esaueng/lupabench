@@ -374,6 +374,8 @@ def settle(options, paths):
         if hello["status"] != "hello":
             raise ValueError(f"{adapter} is not an adapter")
         name = f"{hello['kernel']} {hello['version']}"
+        if name in kernels:
+            raise ValueError(f"two adapters are called {name}, and an answer could not tell them apart")
         kernels[name], own[name] = adapter, hello["kernel"]
     if len(makers(kernels)) < 2:
         raise ValueError("it takes two kernels that share no code")
@@ -509,7 +511,15 @@ def written(value, depth=4, margin=""):
 
 
 def faults(answer, history, direct, asked, body):
-    """What is wrong with the answer of a part, without a kernel."""
+    """What is wrong with the answer of a part, without a kernel. Whatever is in the file, it says so and does not end."""
+    try:
+        return amiss(answer, history, direct, asked, body)
+    except Exception as error:
+        return [f"it does not have the form of an answer: {type(error).__name__} {error}"]
+
+
+def amiss(answer, history, direct, asked, body):
+    """The same for an answer that has everything that belongs to one."""
     if not intact(answer):
         return ["the answer is not as it was settled"]
     if not fresh(answer, history, direct):
@@ -524,12 +534,16 @@ def faults(answer, history, direct, asked, body):
         return ["a design is one piece"]
     if not all(answer["points"].get(f["name"]) for f in history["features"]):
         return ["not every step has test points"]
+    out = []
     try:
-        out = ["the recipe checker does not decide it everywhere"] if body.zones() else []
+        if body.zones():
+            out.append("the recipe checker does not decide it everywhere")
         near = clearance(body, answer["points"])
-        return out + ([] if math.isclose(near, answer["clearance"], rel_tol=1e-9) else [f"the closest test point is {near:.6g} mm from the surface"])
+        if not math.isclose(near, answer["clearance"], rel_tol=1e-9):
+            out.append(f"the closest test point is {near:.6g} mm from the surface")
     except ValueError as error:
-        return [str(error)]
+        out.append(str(error))
+    return out
 
 
 def checked(path):

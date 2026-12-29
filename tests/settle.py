@@ -208,13 +208,47 @@ class Answers(unittest.TestCase):
         kept, part = lambda: {*settle.settled(self.path, *settle.read(self.path))}, lambda a: a["parts"]["clevis--no-oil"]
         self.assertEqual((self.wrong(), kept()), ([], {*self.answers["parts"]}))
         for name, change in dict(shells=lambda a: part(a).update(shells=2), evidence=lambda a: part(a).update(evidence="exact"), clearance=lambda a: part(a).update(clearance=1.0),
-                                 points=lambda a: part(a)["points"].pop(next(iter(part(a)["points"])))).items():
+                                 points=lambda a: part(a)["points"].pop(next(iter(part(a)["points"]))), missing=lambda a: part(a).pop("evidence")).items():
             with self.subTest(name):
                 self.assertEqual(len(self.wrong(change)), 1)
                 self.assertEqual({*self.answers["parts"]} - kept(), {"clevis--no-oil"})
         for name, change in dict(design=lambda a: a.update(design="jar-lid"), format=lambda a: a.update(format="lupabench.answers/2"), more=lambda a: a.update(note="more")).items():
             with self.subTest(name):
                 self.assertEqual((self.wrong(change), kept()), (["clevis: these are not the answers of this design"], set()))
+
+    def faults(self, name, answer, signed=True):
+        """The same for the answer of one part, without all the others."""
+        history, direct = {history["id"]: (history, direct) for history, direct in settle.forms(self.doc)}[name]
+        asked = settle.asked_for(self.doc, name.partition("--")[2])
+        return settle.faults(settle.signed(answer) if signed else answer, history, direct, asked, recipe.Body(asked, recipe.Body([])))
+
+    def test_an_answer_that_is_none(self):
+        """Something of it is missing or is something else. The check says so, and does not end."""
+        name = "clevis--no-oil"
+        whole = self.answers["parts"][name]
+        some = next(iter(whole["points"]))
+        self.assertEqual(self.faults(name, whole), [])
+        for change in [*(lambda a, key=key: a.pop(key) for key in whole if key != "digest"), lambda a: a.update(kernels=None), lambda a: a.update(by_faces=[]),
+                       lambda a: a["points"].update({some: 3}), lambda a: a["points"].update({some: [[[0, 0], True]]}), lambda a: a["bbox"].update(min=[0]),
+                       lambda a: a.update(volume=10**400), lambda a: a.update(clearance="near")]:
+            answer = copy.deepcopy(whole)
+            change(answer)
+            with self.subTest(answer):
+                self.assertEqual(len(self.faults(name, answer)), 1)
+        for answer in None, [], 1, {}, whole | dict(digest=None):
+            with self.subTest(answer):
+                self.assertEqual(len(self.faults(name, answer, signed=False)), 1)
+
+    def test_one_complaint_does_not_hide_another(self):
+        """A place that the recipe checker does not decide, and a test point on the other side."""
+        answer = copy.deepcopy(self.answers["parts"]["clevis"])
+        name, some = next(iter(answer["points"].items()))
+        some[0][1] = not some[0][1]
+        history, asked = next(iter(settle.forms(self.doc)))[0], settle.asked_for(self.doc, "")
+        body = recipe.Body(asked, recipe.Body([]))
+        with patch.object(body, "zones", return_value=[SimpleNamespace(gap=lambda p: math.inf)]):
+            self.assertEqual(settle.faults(settle.signed(answer), history, None, asked, body),
+                             ["the recipe checker does not decide it everywhere", f"a test point of step {name} is on the other side"])
 
     def test_two_versions_of_a_kernel_are_settled_again(self):
         numbers = {name: self.answers["parts"]["clevis"][name] for name in ("volume", "area", "bbox")}
@@ -573,7 +607,7 @@ class Settling(unittest.TestCase):
     def test_no_agreement(self):
         one = self.kernel("one")
         for others, words in [
-                ([], "two kernels that share no code"), ([one], "two kernels that share no code"),
+                ([], "two kernels that share no code"), ([one], "two adapters are called one "),
                 ([self.kernel("off", "body['volume'] *= 1 + 1e-5")], "no two kernels make the same part"),
                 ([self.kernel("shut", "got = dict(protocol='lupabench/1', status='refused', reason='no')")], "no two kernels make the same part"),
                 # The right numbers, and another shape.
