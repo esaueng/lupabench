@@ -96,6 +96,10 @@ This repository holds no results of a kernel, no baseline of one and no schedule
 Keep your own results and [baselines](docs/kernels.md#refresh-a-baseline) in your own copy, and [never where third-party data
 could be read](docs/campaigns.md#all-pools-of-a-kernel).
 
+`tools/public_only.py` checks that on every push: no result beside the name of a kernel, no case of DeepCAD, and every file listed in
+`tools/files.txt`. After adding or removing a file, run `git add` and `python3 tools/public_only.py --list`. `tools/pre-push` runs the
+same check before a push leaves your machine, and says how to switch that on.
+
 ## Layout
 
 | Path | What |
