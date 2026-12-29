@@ -35,6 +35,8 @@ from suites import encode, write_suite
 FORMAT = "lupabench.answers/1"
 # What the answer for a part says. One that can be edited by faces also has `by_faces`.
 KEYS = {"volume", "area", "bbox", "shells", "clearance", "history", "evidence", "kernels", "points", "digest"}
+# There it also says so if whoever settled it had shown without a kernel that the two forms of the edit ask for the same part.
+SHOWN = "shown without a kernel"
 # Two parts are the same if their volumes and areas are, as a share, and their boxes, as a share of the diagonal. The judge compares the shapes.
 STRICT = 1e-6
 # Test points for each step, in pairs, and the digits after the point that they are rounded to.
@@ -308,10 +310,10 @@ def makers(kernels):
 
 def bare(answer):
     """Does it name the two kernels that agreed, and say nothing of what else a kernel did?"""
-    kernels = answer["kernels"]
+    kernels, faces = answer["kernels"], answer.get("by_faces", dict(history=None))
     return (len(kernels) == 2 == len(makers(kernels)) and agreeing(answer) == {*kernels}
             and all({*got} == {"volume", "area", "bbox"} for got in kernels.values()) and all({*got["bbox"]} == {"min", "max"} for got in (answer, *kernels.values()))
-            and {*answer.get("by_faces", ["history"])} == {"history"} and {*answer} - {"by_faces"} == KEYS)
+            and {*faces} - {"forms"} == {"history"} and faces.get("forms", SHOWN) == SHOWN and {*answer} - {"by_faces"} == KEYS)
 
 
 def fresh(answer, history, direct):
@@ -346,6 +348,8 @@ def settle(options, paths):
     docs = {path: read(path) for path in paths}
     for doc, _ in docs.values():
         design.check(doc)
+    if unknown := {*options.same_forms} - {history["id"] for asked in docs.values() for history, direct in forms(*asked) if direct}:
+        raise ValueError(f"no edit by faces is called {', '.join(sorted(unknown))}")
     kernels = {}
     for adapter in options.adapter:
         hello = ask(adapter, dict(op="hello"))
@@ -417,8 +421,8 @@ def judge(options, folder, docs, kernels, answers, trials, impossible):
             answer = answers[path]["parts"][history["id"]]
             answer["kernels"][kernel] = told(rows[history["id"]])
             if direct:
-                answer["by_faces"] = dict(history=digest(direct))
-                faces.setdefault(history["id"], []).append(told(rows[by_faces(history["id"])]))
+                answer["by_faces"] = dict(history=digest(direct)) | (dict(forms=SHOWN) if history["id"] in options.same_forms else {})
+                faces.setdefault(history["id"], {})[kernel] = told(rows[by_faces(history["id"])])
     for answer in answers.values():
         for name, part in answer["parts"].items():
             # Now with every test point. It has to be the two whose shapes were compared.
@@ -426,9 +430,14 @@ def judge(options, folder, docs, kernels, answers, trials, impossible):
                 raise ValueError(f"{name}: {' and '.join(pairs[name])} do not both get it right: {json.dumps(part['kernels'])[:600]}")
             # The answer rests on these two, so it names no other.
             part["kernels"] = {kernel: part["kernels"][kernel] for kernel in pairs[name]}
-            made = faces.get(name, [])
-            if any(got in ("wrong", "close") for got in made) and not any(type(got) is dict for got in made):
-                raise ValueError(f"{name}: no kernel makes this part by faces, and one makes another. Its two forms may ask for different parts")
+            made = faces.get(name, {})
+            others = {kernel for kernel, got in made.items() if got in ("wrong", "close")}
+            if others and not any(type(got) is dict for got in made.values()):
+                if name not in options.same_forms:
+                    raise ValueError(f"{name}: no kernel makes this part by faces, and one makes another. Its two forms may ask for different parts. If it was "
+                                     "shown without a kernel that they ask for the same, --same-forms says so")
+                if len(makers(others)) > 1:
+                    raise ValueError(f"{name}: no kernel makes this part by faces, and two make another. Somebody has to look whether its two forms ask for the same part")
     plans, left, said = folder / "plans", [], {}
     plans.mkdir()
     for path, k, history, _ in asked:
@@ -521,6 +530,8 @@ def main():
     p.add_argument("--cases", type=Path, help="write a suite with every design, before and after each edit, and each edit by faces")
     p.add_argument("--write", action="store_true", help="settle the answers and write them")
     p.add_argument("--adapter", action="append", default=[], help="of a kernel. The first one also builds the planted mistakes")
+    p.add_argument("--same-forms", nargs="+", default=[], metavar="EDIT", help="such as clevis--no-oil: edits of which something else than a kernel has shown that both "
+                   "forms ask for the same part. Name all of them, and not only those that a kernel gets wrong")
     p.add_argument("--cli", help="the lupabench program")
     p.add_argument("--work", type=Path, help="where to put temporary files")
     p.add_argument("--jobs", type=int, default=4)
