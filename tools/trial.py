@@ -19,6 +19,7 @@ import sys
 
 import design
 import design_jobs
+import step_edges
 import webassembly
 from compare import duration, listed, quietly, table
 from repeat import machine
@@ -100,8 +101,9 @@ def fits(k, path, answer):
 
 
 def files(kernels, designs, folder):
-    """A file for each design with its writer, if there is one, and the kernels that came before and could not. They take turns. Any other
-    kernel has to find the design in the file. One that does not is no reason to pass over a file: its jobs will show that."""
+    """A file for each design with its writer, if there is one, and the kernels that came before and could not. They take turns. The faces in
+    the file have to fit together, and any other kernel has to find the design in it. One that does not is no reason to pass over a file:
+    its jobs will show that."""
     folder.mkdir(exist_ok=True)
     out = {}
     for turn, (doc, _, answers) in enumerate(designs):
@@ -111,6 +113,8 @@ def files(kernels, designs, folder):
             writer, *others = (kernels[(turn + i + j) % len(kernels)] for j in range(len(kernels)))
             if not saved(writer, doc, path):
                 found["passed"][writer.name] = "could not save it"
+            elif why := step_edges.fault(path.read_bytes()):
+                found["passed"][writer.name] = f"saved a file in which {why}"
             elif not any(fits(reader, path, answers["parts"][doc["id"]]) for reader in others):
                 found["passed"][writer.name] = "saved a file in which no other kernel finds the part"
             else:
