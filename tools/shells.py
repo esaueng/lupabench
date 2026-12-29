@@ -510,14 +510,15 @@ class Skin:
     def only_touching(self, ring, flat):
         """Does a ring only touch a plane from inside, at one point, with its faces on one side of a line through it and those of the plane on
         the other side? So it is where the rounding of a floor goes on around a corner. With faces of both on one side it is not clear: a plane
-        that is only a little further in cuts off much more than that, since the two are almost parallel there."""
+        that is only a little further in cuts off much more than that, since the two are almost parallel there. If it does cut the faces on
+        the other side, a wall is off by as much as it is further in, so that has to be less than what the body leaves open."""
         if ring.kind != "turned" or ring.shape[0] != "circle" or flat.kind != "plane" or abs(dot(ring.way, flat.way)) > 1e-12:
             return False
         _, (r, h), least = ring.shape
         # The ring can be far along its axis, and a plane that leans a little is elsewhere there.
         middle, size = at(ring.origin, (h, ring.way)), r + least
         far = flat.far(middle)
-        if r <= 0 or abs(abs(far) - size) > self.fine:
+        if r <= 0 or abs(abs(far) - size) > self.body.sure / 2:
             return False
         spot, across = at(middle, (-far, flat.way)), unit(cross(ring.way, flat.way))
         # So far from there the two are clearly apart.

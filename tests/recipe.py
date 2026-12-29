@@ -1359,6 +1359,21 @@ class Shells(unittest.TestCase):
             body = Body(steps.design(one(turned(high), beside("join", high, start, low), hollow(0.001))))
             self.assertIsNot(body.side((25.0005, 1e-7, high)), False, (high, start, low))
 
+    def test_a_plane_that_cuts_a_little_off_a_part_of_a_ring(self):
+        """The ring is on one side of the point where they touch, and the plane has a tiny face there. How deep a point is inside what two forms have
+        in common follows from both."""
+        high, wall, draw = 1_000_000, 0.0001, random.Random(1)
+        quarter = step("block", "new", ring(20, high, 10)) | dict(type="revolve", axis=dict(point=[0, 0], direction=[0, 1]), to=90)
+        quarter["sketch"] = quarter["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1]))
+        for start in 24.99999992, 24.99999997, 24.999999997:
+            flat = step("flat", "cut", box(-10, high - 10, 10, high + 10)) | {"from": start, "to": 40}
+            flat["sketch"] = flat["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[0, 1, 0], y=[0, 0, 1]))
+            body = Body(steps.design(one(quarter, flat, hollow(wall))))
+            for _ in range(200):
+                p = start - wall + draw.uniform(-2e-7, 2e-7), draw.uniform(1.5e-4, 3e-3), high
+                out = math.hypot(p[0], p[1]) - 20
+                self.assertIn(body.side(p), (None, min(5 - out, start - p[0]) < wall), (start, p))
+
     def test_an_open_rounding_that_goes_around_a_corner(self):
         """Nobody has said what is beside an open face that goes on smoothly, also where it does so in a ring."""
         path = [dict(to=[15, -9]), dict(to=[15, 9], center=[15, 0], turn="left"), dict(to=[-15, 9]), dict(to=[-15, -9], center=[-15, 0], turn="left")]
