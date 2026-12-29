@@ -23,7 +23,7 @@ KERNEL = r"\b(?:remus|springrep|open cascade|occt)\b"
 NAMED = re.compile(KERNEL, re.I)
 COUNT = re.compile(
     r"\d ?%|\b\d[\d,]* ?(?:/|(?:out )?of (?:the )?) ?\d+|\b\d[\d,]* (?:right|wrong|refused|mismatch)"
-    r"|\d ?(?:s|ms|seconds|minutes)\b|(?:\|\s*\d[\d,.]*\s*){2}\|", re.I)
+    r"|\d ?(?:s|ms|min|(?:milli|micro)?seconds?|minutes?|hours?)\b|(?:\|\s*\d[\d,.]*\s*){2}\|", re.I)
 RECORD = re.compile(r'"kernel"\s*:\s*"' + KERNEL, re.I)
 # Shorter lines are alike in many programs.
 LONG = 40
@@ -65,24 +65,30 @@ def problems(heads, start=START):
     for other in set(git("rev-list", "--max-parents=0", *heads).split()) - {start}:
         yield other, "another beginning", "the history of another repository"
         return
-    for tag in heads:
-        if git("cat-file", "-t", tag).strip() == "tag":
-            for reason, words in found(git("cat-file", "tag", tag), "tag.md"):
-                yield tag, reason, f"tag: {words}"
     apart = set()
-    asked = subprocess.run(["git", "config", "--path", "publicOnly.apart"], capture_output=True, text=True)
-    if asked.returncode == 0:
-        apart = lines(asked.stdout.strip(), "--no-walk", "--remotes=origin")
+    # Only 1 says that it is not set. With anything else that is wrong the next line stops.
+    if subprocess.run(["git", "config", "--get", "publicOnly.apart"], stdout=subprocess.DEVNULL).returncode != 1:
+        folder = git("config", "--path", "--get", "publicOnly.apart").strip()
+        apart = lines(folder, "--no-walk", "--remotes=origin")
         if not apart:
-            yield "HEAD", "nothing to compare with in your own checkout", asked.stdout.strip()
+            yield "HEAD", "nothing to compare with in your own checkout", folder
         apart -= lines(None, start, "--remotes=origin")
+
+    def look(at, text, name):
+        for reason, words in found(text, name):
+            yield at, reason, f"{name}: {words}"
+        for line in apart.intersection(map(str.strip, text.splitlines())):
+            yield at, "a line of your own checkout", f"{name}: {line}"
+
+    for tag in heads:
+        # A tag can stand for another one.
+        while git("cat-file", "-t", tag).strip() == "tag":
+            text = git("cat-file", "tag", tag)
+            yield from look(tag, text, "tag.md")
+            tag = text.split()[1]
     seen = set(git("ls-tree", "-r", "--format=%(objectname)", start).split())
     for commit in git("rev-list", *heads, f"^{start}").split():
-        message = git("log", "-1", "--format=%B", commit)
-        for reason, words in found(message, "message.md"):
-            yield commit, reason, f"message: {words}"
-        for line in apart.intersection(map(str.strip, message.splitlines())):
-            yield commit, "a line of your own checkout", f"message: {line}"
+        yield from look(commit, git("log", "-1", "--format=%B", commit), "message.md")
         files = dict(line.split("\t")[::-1] for line in git("-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(objectname)%x09%(path)", commit).splitlines())
         if LIST not in files:
             yield commit, "no list of its files", LIST
@@ -93,11 +99,7 @@ def problems(heads, start=START):
         for name, blob in files.items():
             if blob not in seen:
                 seen.add(blob)
-                text = git("cat-file", "blob", blob)
-                for reason, words in found(text, name):
-                    yield commit, reason, f"{name}: {words}"
-                for line in apart.intersection(map(str.strip, text.splitlines())):
-                    yield commit, "a line of your own checkout", f"{name}: {line}"
+                yield from look(commit, git("cat-file", "blob", blob), name)
 
 
 def main(words):

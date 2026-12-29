@@ -67,16 +67,20 @@ class History(unittest.TestCase):
         result = "a result of a named kernel"
         for name, text in (("a.md", f"{KERNEL} makes\n19 of the 20 parts."), ("a.md", f"| Kernel | Right |\n|---|---:|\n| {KERNEL} | 97.5% |"), ("a.md", f"| | {KERNEL} | B |\n|---|---:|---:|\n| All | 1,779 | 12 |"),
                            ("a.py", f"# {KERNEL.upper()} got 4 wrong"), ("a.md", f"12 refused by {KERNEL.lower()}"),
-                           ("a.md", f"{KERNEL} passed 97/100 cases"), ("a.md", f"{KERNEL} took 14.2 s")):
+                           ("a.md", f"{KERNEL} passed 97/100 cases"), *(("a.md", f"{KERNEL} took {time}") for time in ("14.2 s", "1 second", "250 milliseconds", "2 min"))):
             self.assertEqual(self.reasons(self.commit({name: text}, self.start)), [result], text)
         for name in "a.json", "a.jsonl":
             self.assertEqual(self.reasons(self.commit({name: '{"kernel": "' + KERNEL.lower() + ' 0.1.0"}'}, self.start)), ["a record of a named kernel"])
         self.assertEqual(self.reasons(self.commit({"README.md": ""}, self.start, message=f"Update\n\n{KERNEL} has 3 wrong")), [result])
 
     def test_a_tag_says_no_more_than_a_commit(self):
+        def tag(of, kind, text):
+            return self.git("mktag", text=f"object {of}\ntype {kind}\ntag v1\ntagger Example <example@users.noreply.github.com> 1 +0000\n\n{text}\n")
+
         for text, says in ((f"{KERNEL} has 3 wrong", ["a result of a named kernel"]), ("The first release", [])):
-            tag = self.git("mktag", text=f"object {self.start}\ntype commit\ntag v1\ntagger Example <example@users.noreply.github.com> 1 +0000\n\n{text}\n")
-            self.assertEqual(self.reasons(self.start, tag), says)
+            inner = tag(self.start, "commit", text)
+            self.assertEqual(self.reasons(self.start, inner), says)
+            self.assertEqual(self.reasons(tag(inner, "tag", "The same again")), says)
 
     def test_no_line_of_your_own_checkout(self):
         shared, own = "A line that both of them have, and it is long enough.", "A line that only your own one has, and it is long enough."
@@ -95,7 +99,13 @@ class History(unittest.TestCase):
             self.assertEqual(self.reasons(head), ["a line of your own checkout"] * 2)
             with patch.dict(os.environ, {"GIT_DIR": str(Path(".git").resolve())}):
                 self.assertEqual(self.reasons(head), ["a line of your own checkout"] * 2)
+            tag = self.git("mktag", text=f"object {old}\ntype commit\ntag v1\ntagger Example <example@users.noreply.github.com> 1 +0000\n\n{own}\n")
+            self.assertEqual(self.reasons(tag), ["a line of your own checkout"])
             self.assertEqual(self.reasons(old), [])
+            # A setting without a value is no reason to compare with nothing.
+            Path(".git/config").write_text("[publicOnly]\n\tapart\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.reasons(old)
 
     def test_no_case_and_no_other_repository(self):
         self.assertEqual(self.reasons(self.commit({"a.py": "0012/" + "00123456"}, self.start)), ["a case of DeepCAD"])
