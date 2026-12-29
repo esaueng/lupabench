@@ -1339,6 +1339,24 @@ class Shells(unittest.TestCase):
             anywhere = lambda: (draw.uniform(-9, 49), draw.uniform(-9, 39), draw.uniform(-9, 21))
             compare(body, [near() if k % 3 else anywhere() for k in range(500)], there, (pocket, big, small, wall))
 
+    def test_a_plane_that_cuts_a_little_off_a_ring(self):
+        """It only touches the ring if it does so where the ring is, which can be far along its axis. This one leans a little and cuts off a nanometre
+        there, so it leaves a face."""
+        ring_ = step("block", "new", ring(20, 1000, 10)) | dict(type="revolve", axis=dict(point=[0, 0], direction=[0, 1]), to=360)
+        ring_["sketch"] = ring_["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1]))
+        lean = step("lean", "cut", box(-50, 900, 50, 1100)) | {"from": 25, "to": 60}
+        lean["sketch"] = lean["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[0, 1, 0], y=["-1 / 1000000000000", 0, 1]))
+        body = Body(steps.design(one(ring_, lean, hollow(1))))
+        # It is closer than the thickness to that face, straight across it.
+        self.assertIsNot(body.side((23.9999999995, 0, 1000)), False)
+        surfaces = [blends.faces(piece) for piece in body.pieces()[:2]]
+        [round_], flat = surfaces[0], next(s for s in surfaces[1] if abs(s.far((25, 0, 0))) < 1e-9)
+        self.assertFalse(blends.touching(round_, flat))
+        for h, r in (0, 1000), (900, 100):
+            round_ = blends.Surface("turned", (0, 0, h), (0, 0, 1), ("circle", (20, r), 5))
+            for x, way, touches in (25, 1, True), (-25, -1, True), (25 - 1e-9, 1, False), (15, 1, False), (25 + 1e-9, 1, False):
+                self.assertIs(blends.touching(blends.Surface("plane", (x, 0, 0), (way, 0, 0)), round_), touches, (h, x))
+
     def test_an_open_rounding_that_goes_around_a_corner(self):
         """Nobody has said what is beside an open face that goes on smoothly, also where it does so in a ring."""
         path = [dict(to=[15, -9]), dict(to=[15, 9], center=[15, 0], turn="left"), dict(to=[-15, 9]), dict(to=[-15, -9], center=[-15, 0], turn="left")]

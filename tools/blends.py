@@ -349,9 +349,11 @@ def touching(a, b):
     plane from inside, at one point? So it is where the rounding of a floor goes on around a corner."""
     for ring, flat in (a, b), (b, a):
         if ring.kind == "turned" and ring.shape[0] == "circle" and flat.kind == "plane" and abs(dot(ring.way, flat.way)) <= 1e-12:
-            _, (r, _), least = ring.shape
-            size = max(abs(c) for q in (ring.origin, flat.origin) for c in q) + r
-            return r > 0 and abs(abs(flat.far(ring.origin)) - r - least) <= 1e-13 * size
+            _, (r, h), least = ring.shape
+            # The ring can be far along its axis, and a plane that leans a little is elsewhere there.
+            middle = at(ring.origin, (h, ring.way))
+            size = max(abs(c) for q in (middle, flat.origin) for c in q) + r
+            return r > 0 and abs(abs(flat.far(middle)) - r - least) <= 1e-13 * size
     if not leaning(a):
         a, b = b, a
     if not leaning(a) or not (b.kind == "plane" or leaning(b)):
