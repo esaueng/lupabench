@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 
 import design
+import step_edges
 from suites import encode, write_suite
 
 FORMAT = "lupabench.job-plan/1"
@@ -281,7 +282,11 @@ def main():
         records = []
         for path in options.designs:
             answers = json.loads((path.parent / "answers" / path.name).read_bytes())
-            records += documents(*read(path), answers, (options.files / f"{path.stem}.step").read_bytes())
+            file = options.files / f"{path.stem}.step"
+            data = file.read_bytes()
+            if why := step_edges.fault(data):
+                raise ValueError(f"no job can start from {file}: {why}")
+            records += documents(*read(path), answers, data)
         print(write_suite(options.output, "job", "designs", "Apache-2.0", records), "jobs written")
     return 0
 

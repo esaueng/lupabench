@@ -9,6 +9,7 @@ import itertools
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import design
 import design_jobs
+import step_edges
+import step_file
 import suites
 import trial
 
@@ -222,29 +225,146 @@ class Times(unittest.TestCase):
         self.assertEqual([trial.share(rows[:3]), trial.share(rows), trial.share(rows, ""), trial.share(rows[3:])], ["2 of 3", "2 of 3, 1 not judged", "2, 1 not judged", "0 of 0, 1 not judged"])
 
 
+# A block with two holes, and the same file with the wall of one hole the wrong way round.
+SOUND = step_file.block(lambda *p: p, lambda *d: d, 9, 6, 2, [(-2, 0, 1), (2, 0, 0.5)])
+BENT = re.sub(r"(FACE_OUTER_BOUND\('',#\d+,)\.T\.(\);(?:\n#.*)?\n#\d+=ADVANCED_FACE\('',\(#\d+\),#\d+,\.F\.)", r"\1.F.\2", SOUND, count=1)
+
+
+class Edges(unittest.TestCase):
+    """Whether the faces of a file fit together."""
+
+    def fault(self, text):
+        return step_edges.fault(text.encode())
+
+    def test_a_sound_file(self):
+        self.assertIsNone(self.fault(SOUND))
+        self.assertIsNone(self.fault(step_file.block(lambda x, y, z: (z, x, y), lambda x, y, z: (z, x, y), 3, 2, 1, [])))
+        self.assertIsNone(step_edges.fault((ROOT / "fixtures/files/block-with-hole.step").read_bytes()))
+
+    def test_one_edge_the_wrong_way(self):
+        """Whichever it is. 12 of the block and 3 of each hole. A rim ends where it starts, so its loop still closes."""
+        spots = [(m.start(2), m[1]) for m in re.finditer(r"ORIENTED_EDGE\('',\*,\*,(#\d+),\.([TF])\.\)", SOUND)]
+        self.assertEqual(len(spots), 36)
+        said = []
+        for k, edge in spots:
+            rim = re.search(rf"\n{edge}=EDGE_CURVE\('',(#\d+),(#\d+),", SOUND)
+            said.append(self.fault(SOUND[:k] + ("F" if SOUND[k] == "T" else "T") + SOUND[k + 1 :]))
+            self.assertRegex(said[-1], "^two faces run the same way along 1 of 18 edges$" if rim[1] == rim[2] else r"\(the edges of #\d+ do not follow one another\)$")
+        self.assertEqual(sum(one.startswith("two faces") for one in said), 8)
+
+    def test_edges_out_of_order(self):
+        """Every edge is still run both ways, but the loop jumps."""
+        loop = re.search(r"EDGE_LOOP\('',\((#\d+),(#\d+),", SOUND)
+        self.assertIn("do not follow one another", self.fault(SOUND.replace(loop[0], f"EDGE_LOOP('',({loop[2]},{loop[1]},")))
+
+    def test_a_face_the_wrong_way(self):
+        """The seam of a hole is run both ways by its own wall, so only the two rims are wrong."""
+        self.assertNotEqual(BENT, SOUND)
+        self.assertEqual(self.fault(BENT), "two faces run the same way along 2 of 18 edges")
+
+    def test_a_face_that_is_not_there(self):
+        # The edge between two sides that are both gone is in no loop any more.
+        for less, alone, edges in ((1, 4, 18), (2, 6, 17)):
+            text = re.sub(r"(CLOSED_SHELL\('',\()" + r"#\d+," * less, r"\1", SOUND)
+            self.assertEqual(self.fault(text), f"{alone} of {edges} edges are not between two faces")
+
+    def test_other_ways_to_write_the_same(self):
+        face = re.search(r"CLOSED_SHELL\('',\((#\d+)", SOUND)[1]
+        last = "\nENDSEC;\nEND-ISO"
+        turned = SOUND.replace(f"CLOSED_SHELL('',({face},", "CLOSED_SHELL('',(#9000,").replace(last, f"\n#9000=ORIENTED_FACE('',*,{face},.F.);{last}")
+        self.assertEqual(self.fault(turned), "two faces run the same way along 4 of 18 edges")
+        self.assertIsNone(self.fault(turned.replace(f"{face},.F.);{last}", f"{face},.T.);{last}")))
+        # Words in a string or a comment are none of the file's business, and neither is white space.
+        for old, new in (("CLOSED_SHELL(''", "CLOSED_SHELL('it''s; (#1,'"), ("DATA;", "DATA; /* #1=CLOSED_SHELL('',()); */"), ("=", " =\n "), (",", " , ")):
+            self.assertIsNone(self.fault(SOUND.replace(old, new)), new)
+        # The tip of a cone is a loop without an edge.
+        tip = SOUND.replace("ADVANCED_FACE('',(", "ADVANCED_FACE('',(#9001,", 1).replace(last, f"\n#9001=FACE_BOUND('',#9002,.T.);\n#9002=VERTEX_LOOP('',#9003);{last}")
+        self.assertIsNone(self.fault(tip))
+        # A reference may have zeros in front, on either side.
+        shell = re.search(r"(#1=.*)#(\d+)\);", SOUND)
+        self.assertIsNone(self.fault(SOUND.replace(shell[0], f"{shell[1]}#00{shell[2]});")))
+        self.assertIsNone(self.fault(SOUND.replace(f"\n#{shell[2]}=", f"\n#00{shell[2]}=")))
+        self.assertIsNone(self.fault(re.sub(r"\((#\d+),#(\d+),", r"(\1,#0\2,", SOUND)))
+        self.assertIsNone(self.fault(re.sub(r"(ORIENTED_EDGE\('',\*,\*,)#(\d+)", r"\1#0\2", SOUND, count=5)))
+        # A seam may say which of the two curves on its surface it follows.
+        seams = {edge for wall in re.findall(r"EDGE_LOOP\('',\(#\d+,(#\d+),#\d+,(#\d+)\)", SOUND) for edge in wall if len(set(self.edges(wall))) == 1}
+        self.assertEqual(len(seams), 4)
+        text = SOUND
+        for one in seams:
+            text = re.sub(rf"\n{one}=ORIENTED_EDGE\((.*)\);", rf"\n{one}=SEAM_EDGE(\1,#9000);", text)
+        self.assertEqual(text.count("SEAM_EDGE"), 4)
+        self.assertIsNone(self.fault(text))
+        # Flat faces between points, with no edge written down.
+        for faces, says in ((((1, 3, 2), (1, 2, 4), (2, 3, 4), (3, 1, 4)), None), (((1, 2, 3), (1, 2, 4), (2, 3, 4), (3, 1, 4)), "two faces run the same way along 3 of 6 edges"),
+                            (((1, 3, 2), (1, 2, 4), (2, 3, 4)), "3 of 6 edges are not between two faces")):
+            lines = ["#50=CLOSED_SHELL('',(%s));" % ",".join(f"#{60 + k}" for k in range(len(faces)))]
+            for k, points in enumerate(faces):
+                lines += [f"#{60 + k}=FACE_SURFACE('',(#{70 + k}),#99,.T.);", f"#{70 + k}=FACE_OUTER_BOUND('',#{80 + k},.T.);", f"#{80 + k}=POLY_LOOP('',({','.join(f'#{p}' for p in points)}));"]
+            lines += [f"#{p}=CARTESIAN_POINT('',({p}.,0.,0.));" for p in (1, 2, 3, 4)]
+            text = "DATA;\n" + "\n".join(lines) + "\nENDSEC;"
+            self.assertEqual(self.fault(text), says)
+            if not says:
+                self.assertIn("(#3 is missing)", self.fault(re.sub(r"\n#3=.*", "", text)))
+                for point in "CYLINDRICAL_POINT('',*,3.,0.,0.)", "CYLPNT('',*,3.,0.,0.)", "(CARTESIAN_POINT((3.,0.,0.))POINT()REPRESENTATION_ITEM(''))":
+                    self.assertIsNone(self.fault(re.sub(r"#3=.*", f"#3={point};", text)))
+                # These go there and back, and so run along each of their edges both ways by themselves.
+                for points in "#1,#2", "#1,#2,#3,#2":
+                    flat = f"#64=FACE_SURFACE('',(#74),#99,.T.);\n#74=FACE_OUTER_BOUND('',#84,.T.);\n#84=POLY_LOOP('',({points}));\nENDSEC;"
+                    self.assertIn("(#84 has less than three points, or one twice)", self.fault(text.replace("#63)", "#63,#64)").replace("ENDSEC;", flat)))
+
+    def edges(self, names):
+        return [re.search(rf"\n{one}=ORIENTED_EDGE\('',\*,\*,(#\d+)", SOUND)[1] for one in names]
+
+    def test_what_it_cannot_follow_is_no_pass(self):
+        for text in ("", "a file", SOUND.replace("CLOSED_SHELL", "OPEN_SHELL"), SOUND.replace("EDGE_LOOP", "PATH"), re.sub(r"\n#\d+=EDGE_LOOP.*", "", SOUND, count=1),
+                     re.sub(r"\n#\d+=EDGE_CURVE.*", "", SOUND, count=1), re.sub(r"(EDGE_CURVE\('',)#\d+", r"\1$", SOUND, count=1),
+                     SOUND.replace(".T.);\n", ".U.);\n"), re.sub(r"(CLOSED_SHELL\('',)\(.*\)\);", r"\1$);", SOUND)):
+            self.assertIn("the faces cannot be followed (", self.fault(text))
+        self.assertRegex(self.fault(re.sub(r"=(EDGE_CURVE\(.*\));", r"=(\1);", SOUND, count=1)), r"\(#\d+ is of several types, not EDGE_CURVE\)$")
+        for kind, says in ("EDGE_CURVE", ", not EDGE_CURVE"), ("VERTEX_POINT", ""):
+            self.assertRegex(self.fault(re.sub(rf"\n#\d+={kind}.*", "", SOUND, count=1)), rf"\(#\d+ is missing{says}\)$")
+
+    def test_no_job_starts_from_a_bent_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            words = [sys.executable, "-B", ROOT / "tools/design_jobs.py", ROOT / "designs/clevis.json", "--files", folder, "--output", folder / "jobs"]
+            for text, error in ((BENT, "clevis.step: two faces run the same way along 2 of 18 edges"), (SOUND, "")):
+                (folder / "clevis.step").write_text(text)
+                done = subprocess.run([*map(str, words)], capture_output=True, text=True)
+                self.assertEqual((done.returncode == 0, (folder / "jobs").exists()), (not error, not error), done.stderr)
+                self.assertIn(error, done.stderr)
+
+
 class Files(unittest.TestCase):
     """The files to start from, with kernels that only say what they do."""
 
-    def files(self, able, finds):
+    def files(self, able, finds, bent=""):
         kernels = [trial.Kernel(name, name, None, "", "", "", True) for name in "abc"]
         body = dict(volume=9.0, area=9.0, bbox=dict(min=[0, 0, 0], max=[1, 1, 1]), valid=True)
         designs = [(dict(id=name), None, dict(parts={name: body})) for name in ("one", "two")]
 
         def saved(k, doc, path):
-            path.write_text(k.name)
+            path.write_text(f"/*{k.name}*/" + (BENT if k.name in bent else SOUND))
             return k.name in able
 
         def talk(adapter, *requests):
-            return [dict(status="done"), dict(status="ok", body=finds(adapter, Path(requests[0]["files"][0]).read_text(), body))]
+            return [dict(status="done"), dict(status="ok", body=finds(adapter, Path(requests[0]["files"][0]).read_text()[2], body))]
 
         with tempfile.TemporaryDirectory() as folder, patch.object(trial, "saved", saved), patch.object(trial, "talk", talk):
             made = trial.files(kernels, designs, Path(folder) / "files")
-        return {name: (some["file"] and some["file"]["kernel"], some["data"], some["passed"]) for name, some in made.items()}
+        return {name: (some["file"] and some["file"]["kernel"], some["data"] and some["data"][2:3], some["passed"]) for name, some in made.items()}
 
     def test_they_take_turns(self):
         self.assertEqual(self.files("abc", lambda reader, writer, body: body), {"one": ("a", b"a", {}), "two": ("b", b"b", {})})
         self.assertEqual(self.files("bc", lambda reader, writer, body: body)["one"], ("b", b"b", dict(a="could not save it")))
         self.assertEqual(self.files("", None)["one"][:2], (None, None))
+
+    def test_a_file_whose_faces_do_not_agree(self):
+        """It is passed over, even if every other kernel takes it."""
+        why = "saved a file in which two faces run the same way along 2 of 18 edges"
+        found = self.files("abc", lambda reader, writer, body: body, bent="ab")
+        self.assertEqual(found, {"one": ("c", b"c", dict(a=why, b=why)), "two": ("c", b"c", dict(b=why))})
+        self.assertEqual(self.files("abc", lambda reader, writer, body: body, bent="abc")["one"], (None, None, dict.fromkeys("abc", why)))
 
     def test_another_kernel_has_to_find_the_part(self):
         """One is enough. The others have failed the job then."""
@@ -290,7 +410,9 @@ class Trial(unittest.TestCase):
         idle = self.folder / "idle"
         idle.write_text(f"#!/bin/sh\nLUPABENCH_TOY_JOB=none exec {toy}\n")
         idle.chmod(0o755)
-        words = [sys.executable, "-B", ROOT / "tools/trial.py", self.write(), "--cli", cli, "--output", self.folder / "out", "--rounds", "2", "--hosts"]
+        # What the toy saves is no STEP file, so nobody looks at its faces here. Files does.
+        run = f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r}); import trial; trial.step_edges.fault = lambda data: None; trial.main()"
+        words = [sys.executable, "-B", "-c", run, self.write(), "--cli", cli, "--output", self.folder / "out", "--rounds", "2", "--hosts"]
         for name, path in (("toy", toy), ("other", other), ("idle", idle)):
             words += ["--kernel", name, path, "-", "https://example.org", "0" * 40]
         for _ in range(2):

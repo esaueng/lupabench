@@ -241,6 +241,7 @@ tools/springrep/src/main.rs
 tools/springrep/src/shapes.rs
 tools/springrep/wasm.sh
 tools/stand_in.py
+tools/step_edges.py
 tools/step_file.py
 tools/steps.py
 tools/suites.py

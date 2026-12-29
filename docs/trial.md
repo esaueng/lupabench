@@ -24,8 +24,8 @@ Each of the [20 designs](designs.md) gives seven jobs, so one mistake does not h
 The rules are those of all [jobs](jobs.md#what-is-in-a-job): the part has to be right after every step, and a job ends at its first wrong one. The answers are
 [settled](designs.md#when-an-answer-is-settled), also for the part after two and after three edits.
 
-- **All kernels get the same files.** The kernels save the designs in turns, and another one has to find the design in each file, at its place. Every kernel then starts from the same 20 files. A result
-  is marked where a kernel reads a file of its own. The report names every kernel whose file was passed over, and why. If no kernel can write a design, its jobs are [missing](answers.md#missing-jobs), and not failed.
+- **All kernels get the same files.** The kernels save the designs in turns, and another one has to find the design in each file, at its place. The faces in the file also have to
+  [fit together](answers.md#files). Every kernel then starts from the same 20 files. A result is marked where a kernel reads a file of its own. The report names every kernel whose file was passed over, and why. If no kernel can write a design, its jobs are [missing](answers.md#missing-jobs), and not failed.
 - **The file that a kernel saves is read by another one.** It has to find the same part in it. If that other kernel fails, for example because it crashes, the job is **not judged**, and is counted on its own.
 - **One wrong round is enough.** A job counts as right only if no round went wrong. The report lists every job whose rounds ended differently.
 - **An edit has only the faces to go by,** because a STEP file has no history. So it moves a face, deletes faces, or gives a hole or a fillet another size.

@@ -171,6 +171,10 @@ past it, the right outcome is worked out each time:
 A job starts from a STEP file that a kernel wrote:
 
 - Each file is read back in **every other** kernel. A kernel reading its own file proves nothing.
+- **The faces of a start file fit together.** They run along every edge twice, once each way, as STEP asks for.
+  `tools/step_edges.py` reads that from the file alone, without a kernel. Some readers repair a file that breaks this and others take it
+  as it is, so such a file would test the repair. It is passed over, whoever wrote it, and the report says why. Whether surfaces and
+  curves lie where they should is left to the kernel that has to find the design in the file.
 - The start file of each job is chosen before any candidate runs, taking turns between the exporters. A usable file is never
   passed over because one candidate cannot read it: that candidate has failed the job.
 - Every candidate gets the same files, and a kernel that is reading its own export is marked.
