@@ -5,6 +5,7 @@ on:
   merge_group:
   push:
     branches: ["**"]
+    tags: ["**"]
   workflow_dispatch:
 
 permissions:
@@ -42,7 +43,9 @@ jobs:
         if: github.repository == 'esaueng/lupabench'
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 -I tools/public_only.py "$HEAD_SHA"
+        run: |
+          mapfile -t tags < <(git for-each-ref --format='%(refname)' refs/tags)
+          python3 -I tools/public_only.py "$HEAD_SHA" "${tags[@]}"
       - name: Test privacy rules with synthetic data
         run: |
           python3 -I tests/commit_privacy.py

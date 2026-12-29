@@ -1,7 +1,7 @@
 #!/bin/sh
 # Check what goes to the public repository before it is there, since a check on GitHub comes after. To switch it on in a clone:
 #   install -m 755 tools/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"
-case "$2" in
+case "$(printf %s "$2" | tr '[:upper:]' '[:lower:]')" in
   *[/:]esaueng/lupabench | *[/:]esaueng/lupabench.git | *[/:]esaueng/lupabench/) ;;
   *) exit 0 ;;
 esac

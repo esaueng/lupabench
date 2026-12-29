@@ -57,7 +57,7 @@ class History(unittest.TestCase):
     def test_each_file_is_listed(self):
         named = "\n".join(("README.md", public_only.LIST))
         for files, says in (({"README.md": "", "more.py": "", public_only.LIST: named}, ["a file that is not listed"]), ({public_only.LIST: named}, ["a file that is listed and not there"]),
-                            ({"README.md": ""}, ["a file that is not listed"])):
+                            ({"README.md": ""}, ["no list of its files"])):
             self.assertEqual(self.reasons(self.commit(files, self.start, listed=False)), says)
         # One that is taken away again stays in the history.
         between = self.commit({"README.md": "", "more.py": "", public_only.LIST: named}, self.start, listed=False)
@@ -66,11 +66,36 @@ class History(unittest.TestCase):
     def test_no_result_of_a_named_kernel(self):
         result = "a result of a named kernel"
         for name, text in (("a.md", f"{KERNEL} makes\n19 of the 20 parts."), ("a.md", f"| Kernel | Right |\n|---|---:|\n| {KERNEL} | 97.5% |"), ("a.md", f"| | {KERNEL} | B |\n|---|---:|---:|\n| All | 1,779 | 12 |"),
-                           ("a.py", f"# {KERNEL.upper()} got 4 wrong"), ("a.md", f"12 refused by {KERNEL.lower()}")):
+                           ("a.py", f"# {KERNEL.upper()} got 4 wrong"), ("a.md", f"12 refused by {KERNEL.lower()}"),
+                           ("a.md", f"{KERNEL} passed 97/100 cases"), ("a.md", f"{KERNEL} took 14.2 s")):
             self.assertEqual(self.reasons(self.commit({name: text}, self.start)), [result], text)
         for name in "a.json", "a.jsonl":
             self.assertEqual(self.reasons(self.commit({name: '{"kernel": "' + KERNEL.lower() + ' 0.1.0"}'}, self.start)), ["a record of a named kernel"])
         self.assertEqual(self.reasons(self.commit({"README.md": ""}, self.start, message=f"Update\n\n{KERNEL} has 3 wrong")), [result])
+
+    def test_a_tag_says_no_more_than_a_commit(self):
+        for text, says in ((f"{KERNEL} has 3 wrong", ["a result of a named kernel"]), ("The first release", [])):
+            tag = self.git("mktag", text=f"object {self.start}\ntype commit\ntag v1\ntagger Example <example@users.noreply.github.com> 1 +0000\n\n{text}\n")
+            self.assertEqual(self.reasons(self.start, tag), says)
+
+    def test_no_line_of_your_own_checkout(self):
+        shared, own = "A line that both of them have, and it is long enough.", "A line that only your own one has, and it is long enough."
+        with tempfile.TemporaryDirectory() as other:
+            self.git("init", "-q", other)
+            Path(other, "plan.md").write_text(f"{shared}\n  {own}\nshort\n")
+            self.git("-C", other, "add", "plan.md")
+            commit = self.git("-C", other, "commit-tree", self.git("-C", other, "write-tree"), text="Plan")
+            self.git("config", "publicOnly.apart", other)
+            old = self.commit({"README.md": shared}, self.start)
+            self.git("update-ref", "refs/remotes/origin/main", old)
+            head = self.commit({"README.md": shared + "\nshort\nnew", "a.py": own}, old, message=own)
+            # It has no branch of its origin yet, so this would find nothing.
+            self.assertEqual(self.reasons(head), ["nothing to compare with in your own checkout"])
+            self.git("-C", other, "update-ref", "refs/remotes/origin/plan", commit)
+            self.assertEqual(self.reasons(head), ["a line of your own checkout"] * 2)
+            with patch.dict(os.environ, {"GIT_DIR": str(Path(".git").resolve())}):
+                self.assertEqual(self.reasons(head), ["a line of your own checkout"] * 2)
+            self.assertEqual(self.reasons(old), [])
 
     def test_no_case_and_no_other_repository(self):
         self.assertEqual(self.reasons(self.commit({"a.py": "0012/" + "00123456"}, self.start)), ["a case of DeepCAD"])
@@ -90,7 +115,7 @@ class History(unittest.TestCase):
         good, bad = self.commit({"README.md": ""}, self.start), self.commit({"README.md": f"{KERNEL}: 19 of 20"}, self.start)
         Path("tools").mkdir()
         Path("tools/public_only.py").write_text((TOOLS / "public_only.py").read_text().replace(public_only.START, self.start))
-        for where, new, code in (("https://github.com/esaueng/lupabench", good, 0), ("https://github.com/esaueng/lupabench", bad, 1), ("git@github.com:esaueng/lupabench.git", bad, 1),
+        for where, new, code in (("https://github.com/esaueng/lupabench", good, 0), ("https://github.com/esaueng/lupabench", bad, 1), ("git@github.com:esaueng/lupabench.git", bad, 1), ("https://github.com/Esaueng/LupaBench/", bad, 1),
                                  ("https://github.com/esaueng/lupabench", "0" * 40, 0), ("https://github.com/esaueng/" + "another", bad, 0)):
             done = subprocess.run(["sh", str(TOOLS / "pre-push"), "origin", where], input=f"refs/heads/a {new} refs/heads/a {'0' * 40}\n", capture_output=True, text=True)
             self.assertEqual(done.returncode, code, (where, done.stderr))

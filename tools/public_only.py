@@ -5,7 +5,8 @@ It holds the benchmark and no result of a kernel. So every commit after the firs
 - lists its files in tools/files.txt, all of them and no others,
 - gives no result of a kernel that has a name, no case of DeepCAD and no other repository of the owner, in a file or in its message.
 
-`--list` writes the list for the files that git knows now."""
+`--list` writes the list for the files that git knows now. If you keep results of your own in another checkout, name it once, and no line
+that only that one has gets through here either: git config publicOnly.apart ../my-results"""
 
 import os
 import re
@@ -20,12 +21,26 @@ CASES = {"0000/00000001", "0000/00000009", "0000/99999999", "0001/00000998", "00
 
 KERNEL = r"\b(?:remus|springrep|open cascade|occt)\b"
 NAMED = re.compile(KERNEL, re.I)
-COUNT = re.compile(r"\d ?%|\b\d[\d,]* (?:out )?of (?:the )?\d+|\b\d[\d,]* (?:right|wrong|refused|mismatch)|(?:\|\s*\d[\d,.]*\s*){2}\|", re.I)
+COUNT = re.compile(
+    r"\d ?%|\b\d[\d,]* ?(?:/|(?:out )?of (?:the )?) ?\d+|\b\d[\d,]* (?:right|wrong|refused|mismatch)"
+    r"|\d ?(?:s|ms|seconds|minutes)\b|(?:\|\s*\d[\d,.]*\s*){2}\|", re.I)
 RECORD = re.compile(r'"kernel"\s*:\s*"' + KERNEL, re.I)
+# Shorter lines are alike in many programs.
+LONG = 40
 
 
-def git(*args):
-    return subprocess.check_output(["git", "--no-replace-objects", *args]).decode("utf-8", "replace")
+def git(*args, cwd=None, given=None):
+    # Git tells a hook which repository it is about. Another one has to be found by its folder.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} if cwd else None
+    done = subprocess.run(["git", "--no-replace-objects", *args], cwd=cwd, env=env, input=given, stdout=subprocess.PIPE, check=True)
+    return done.stdout.decode("utf-8", "replace")
+
+
+def lines(cwd, *refs):
+    """Every long line in the files of these refs."""
+    blobs = git("rev-list", "--objects", "--filter=object:type=blob", "--filter-provided-objects", *refs, cwd=cwd).splitlines()
+    text = git("cat-file", "--batch", cwd=cwd, given="".join(line.split()[0] + "\n" for line in blobs).encode())
+    return {line for line in map(str.strip, text.splitlines()) if len(line) >= LONG}
 
 
 def found(text, name):
@@ -50,19 +65,39 @@ def problems(heads, start=START):
     for other in set(git("rev-list", "--max-parents=0", *heads).split()) - {start}:
         yield other, "another beginning", "the history of another repository"
         return
+    for tag in heads:
+        if git("cat-file", "-t", tag).strip() == "tag":
+            for reason, words in found(git("cat-file", "tag", tag), "tag.md"):
+                yield tag, reason, f"tag: {words}"
+    apart = set()
+    asked = subprocess.run(["git", "config", "--path", "publicOnly.apart"], capture_output=True, text=True)
+    if asked.returncode == 0:
+        apart = lines(asked.stdout.strip(), "--no-walk", "--remotes=origin")
+        if not apart:
+            yield "HEAD", "nothing to compare with in your own checkout", asked.stdout.strip()
+        apart -= lines(None, start, "--remotes=origin")
     seen = set(git("ls-tree", "-r", "--format=%(objectname)", start).split())
     for commit in git("rev-list", *heads, f"^{start}").split():
-        for reason, words in found(git("log", "-1", "--format=%B", commit), "message.md"):
+        message = git("log", "-1", "--format=%B", commit)
+        for reason, words in found(message, "message.md"):
             yield commit, reason, f"message: {words}"
+        for line in apart.intersection(map(str.strip, message.splitlines())):
+            yield commit, "a line of your own checkout", f"message: {line}"
         files = dict(line.split("\t")[::-1] for line in git("-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(objectname)%x09%(path)", commit).splitlines())
-        listed = set(git("cat-file", "blob", files[LIST]).split("\n")) - {""} if LIST in files else set()
+        if LIST not in files:
+            yield commit, "no list of its files", LIST
+            continue
+        listed = set(git("cat-file", "blob", files[LIST]).split("\n")) - {""}
         for name in sorted(files.keys() ^ listed):
             yield commit, f"a file that is {'not listed' if name in files else 'listed and not there'}", name
         for name, blob in files.items():
             if blob not in seen:
                 seen.add(blob)
-                for reason, words in found(git("cat-file", "blob", blob), name):
+                text = git("cat-file", "blob", blob)
+                for reason, words in found(text, name):
                     yield commit, reason, f"{name}: {words}"
+                for line in apart.intersection(map(str.strip, text.splitlines())):
+                    yield commit, "a line of your own checkout", f"{name}: {line}"
 
 
 def main(words):
