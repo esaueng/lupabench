@@ -353,7 +353,8 @@ def touching(a, b):
             # The ring can be far along its axis, and a plane that leans a little is elsewhere there.
             middle = at(ring.origin, (h, ring.way))
             size = max(abs(c) for q in (middle, flat.origin) for c in q) + r
-            return r > 0 and abs(abs(flat.far(middle)) - r - least) <= 1e-13 * size
+            # No more than rounding, and less than half of what `Body.sure` leaves open: a wall is off by as much if the plane does cut the ring.
+            return r > 0 and abs(abs(flat.far(middle)) - r - least) <= 4e-15 * size
     if not leaning(a):
         a, b = b, a
     if not leaning(a) or not (b.kind == "plane" or leaning(b)):
