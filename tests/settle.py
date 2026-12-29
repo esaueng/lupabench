@@ -195,6 +195,14 @@ class Answers(unittest.TestCase):
                 self.assertEqual(self.wrong(change), ["clevis--no-oil: it says more than which two kernels agree"])
                 self.assertEqual({*self.answers["parts"]} - {*settle.settled(self.path, *settle.read(self.path))}, {"clevis--no-oil"})
 
+    def test_only_an_edit_by_faces_has_two_forms(self):
+        """What was shown of them stands with such an edit alone."""
+        self.assertEqual(self.wrong(lambda a: a["parts"]["clevis--no-oil"]["by_faces"].update(forms="shown without a kernel")), [])
+        for faces in dict(history=None, forms="shown without a kernel"), dict(forms="shown without a kernel"), dict(history=None), {}:
+            with self.subTest(faces):
+                self.assertEqual(self.wrong(lambda a: a["parts"]["clevis"].update(by_faces=faces)), ["clevis: it has changed since it was settled"])
+        self.assertEqual(self.wrong(lambda a: a["parts"]["clevis--no-oil"].pop("by_faces")), ["clevis--no-oil: it has changed since it was settled"])
+
     def test_two_versions_of_a_kernel_are_settled_again(self):
         numbers = {name: self.answers["parts"]["clevis"][name] for name in ("volume", "area", "bbox")}
         for one in "one 0", "", " ":
@@ -372,7 +380,7 @@ class Points(unittest.TestCase):
             out = {}
             for case, _ in records:
                 got = says.get(about or ("faces" if case.endswith("by-faces") else "steps"), "wrong" if about == "mistakes" else "right")
-                got = got if type(got) is str else got[kernels.index(kernel)]
+                got = got if type(got) is str else got[[name[-1] for name in kernels].index(kernel)]
                 # A timeout has no grade.
                 out[case] = dict(verdict=got) | (dict(grade=got, result=body) if got != "timeout" else {})
             return out
@@ -415,6 +423,11 @@ class Points(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "post--taller: no kernel makes this part by faces, and two make another"):
                         self.judge(**asked)
+        # Two versions of one kernel are one. Two kernels whose names begin alike are two.
+        asked = dict(says=dict(steps=("right",) * 4, faces=("refused", "refused", "wrong", "wrong")), same_forms=["post--taller"])
+        self.judge(**asked, kernels=["a", "b", "third c", "third d"])
+        with self.assertRaisesRegex(ValueError, "and two make another"):
+            self.judge(**asked, kernels=["a", "b", "third exact c", "third surface d"])
         # That of another edit is no reason.
         with self.assertRaisesRegex(ValueError, "--same-forms says so"):
             self.judge(dict(faces=("wrong", "refused")), same_forms=["post"])
@@ -496,12 +509,17 @@ class Settling(unittest.TestCase):
         # The toy cannot edit by faces, but it was asked to. The answer says nothing about that.
         self.assertEqual([*answers["post--taller"]["by_faces"]], ["history"])
         # If it was shown without a kernel that both forms ask for the same part, it says so, whatever a kernel made of them.
-        settle.kept(self.path).unlink()
-        status, text = self.settled(self.kernel("one"), self.kernel("two"), same_forms=["post--taller"])
-        self.assertEqual(status, 0, text)
-        shown = json.loads(settle.kept(self.path).read_bytes())["parts"]
-        self.assertEqual(shown["post--taller"]["by_faces"], answers["post--taller"]["by_faces"] | dict(forms="shown without a kernel"))
-        self.assertEqual(shown["post"], answers["post"])
+        # An answer that is there already says it as well, and nothing else of it changes.
+        for again in False, True:
+            with self.subTest(again=again):
+                if again:
+                    settle.kept(self.path).unlink()
+                status, text = self.settled(self.kernel("one"), self.kernel("two"), same_forms=["post--taller"])
+                self.assertEqual(status, 0, text)
+                shown = json.loads(settle.kept(self.path).read_bytes())["parts"]
+                self.assertEqual(shown["post--taller"], settle.signed(
+                    answers["post--taller"] | dict(by_faces=answers["post--taller"]["by_faces"] | dict(forms="shown without a kernel"))))
+                self.assertEqual(shown["post"], answers["post"])
         status, text = self.settled(self.kernel("one"), self.kernel("two"), same_forms=["post--taller", "post--wider"])
         self.assertEqual(status, 1, text)
         self.assertIn("no edit by faces is called post--wider", text)

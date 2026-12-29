@@ -318,7 +318,7 @@ def bare(answer):
 
 def fresh(answer, history, direct):
     """Is this still the answer to what is asked for?"""
-    return answer["history"] == digest(history) and (direct and digest(direct)) == answer.get("by_faces", {}).get("history")
+    return answer["history"] == digest(history) and ("by_faces" in answer) is bool(direct) and (not direct or answer["by_faces"].get("history") == digest(direct))
 
 
 def settled(path, doc, chains):
@@ -360,6 +360,9 @@ def settle(options, paths):
         raise ValueError("it takes two kernels that share no code")
     with ProcessPoolExecutor(options.jobs) as pool:
         old = dict(zip(docs, pool.map(settled, docs, *zip(*docs.values()))))
+    # What is settled stays, and says it too.
+    for there in old.values():
+        there |= {name: signed(there[name] | dict(by_faces=there[name]["by_faces"] | dict(forms=SHOWN))) for name in options.same_forms if name in there}
     parts = [(path, k, history, direct) for path, asked in docs.items() for k, (history, direct) in enumerate(forms(*asked)) if history["id"] not in old[path]]
     if not parts:
         return {path: dict(format=FORMAT, design=doc["id"], parts=old[path]) for path, (doc, _) in docs.items()}
@@ -436,7 +439,8 @@ def judge(options, folder, docs, kernels, answers, trials, impossible):
                 if name not in options.same_forms:
                     raise ValueError(f"{name}: no kernel makes this part by faces, and one makes another. Its two forms may ask for different parts. If it was "
                                      "shown without a kernel that they ask for the same, --same-forms says so")
-                if len(makers(others)) > 1:
+                # Here two count as one only if their names are the same but for the version. In doubt it is not settled.
+                if len({kernel.rpartition(" ")[0] or kernel for kernel in others}) > 1:
                     raise ValueError(f"{name}: no kernel makes this part by faces, and two make another. Somebody has to look whether its two forms ask for the same part")
     plans, left, said = folder / "plans", [], {}
     plans.mkdir()
