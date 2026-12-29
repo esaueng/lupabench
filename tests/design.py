@@ -550,6 +550,12 @@ class Edits(unittest.TestCase):
         # Behind the step that needs it, it comes too late.
         self.fails("rim needs 'boss', and no earlier step", remove=["boss"], add=[square | dict(after="hole")])
         self.fails("after None, and there is no such step", add=[more])
+        # Also when another one follows, which has to find its place.
+        nameless = {name: some for name, some in more.items() if name != "id"}
+        for wrong in nameless | dict(after="boss"), dict(after="boss", step=more), "slot", None:
+            for then in [], [more | dict(after="boss")], [more | dict(after="slot")]:
+                with self.subTest(wrong=wrong, then=len(then)):
+                    self.fails("it adds something without an id", add=[wrong, *then])
         self.fails("two steps are called boss", add=[square | dict(after="body")])
         self.fails("slot needs 'lid'", add=[more | dict(after="boss", needs=["lid"])])
         self.fails("nothing to change, remove or add", remove=[])

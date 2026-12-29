@@ -1072,7 +1072,10 @@ def after(design, edit):
             raise DesignError(f"it removes {name!r}, and there is no such step")
         steps[:] = [s for s in steps if s["id"] != name]
     for step in copy.deepcopy(items(edit.get("add", []), "add")):
-        place = step.pop("after", None) if type(step) is dict else None
+        # The next one can stand after this one, so it needs its ID right away. The rest of a step is looked at with the whole design.
+        if type(step) is not dict or "id" not in step:
+            raise DesignError("it adds something without an id. In add, a step has its own fields and after beside them")
+        place = step.pop("after", None)
         at = [k for k, s in enumerate(steps) if s["id"] == place]
         if not at:
             raise DesignError(f"it adds a step after {place!r}, and there is no such step")
