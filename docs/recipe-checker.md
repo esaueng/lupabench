@@ -150,7 +150,7 @@ The checker does not build the hollow. It says of a point of the part whether it
 - it is under an open face that leans, where the copy of the face beside it is carried on.
 
 The surface of an open face that runs on behind an inside corner ends these walls. All other points are in the hollow. That is decided for flat, cylindrical, conical, ball and ring faces, with holes, bosses, thin ribs, and
-blends of any radius before the shell. Any step can come after it, a second shell too.
+blends of any radius before the shell, also one that goes on around a round corner. Any step can come after it, a second shell too.
 
 `extreme` needs the center of a face. That of a flat face, and of a round one that goes all the way round, is exact. For any other, up to 400 random points on it give a range that is far wider than chance could make it, and
 fewer when they already show that another face is farther. If this leaves open which faces are meant, nothing about the shell is decided.
