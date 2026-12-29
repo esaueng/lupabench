@@ -35,6 +35,8 @@ from suites import encode, write_suite
 FORMAT = "lupabench.answers/1"
 # What the answer for a part says. One that can be edited by faces also has `by_faces`.
 KEYS = {"volume", "area", "bbox", "shells", "clearance", "history", "evidence", "kernels", "points", "digest"}
+# There it also says so if whoever settled it had shown without a kernel that the two forms of the edit ask for the same part.
+SHOWN = "shown without a kernel"
 # Two parts are the same if their volumes and areas are, as a share, and their boxes, as a share of the diagonal. The judge compares the shapes.
 STRICT = 1e-6
 # Test points for each step, in pairs, and the digits after the point that they are rounded to.
@@ -308,29 +310,47 @@ def makers(kernels):
 
 def bare(answer):
     """Does it name the two kernels that agreed, and say nothing of what else a kernel did?"""
-    kernels = answer["kernels"]
+    kernels, faces = answer["kernels"], answer.get("by_faces", dict(history=None))
     return (len(kernels) == 2 == len(makers(kernels)) and agreeing(answer) == {*kernels}
             and all({*got} == {"volume", "area", "bbox"} for got in kernels.values()) and all({*got["bbox"]} == {"min", "max"} for got in (answer, *kernels.values()))
-            and {*answer.get("by_faces", ["history"])} == {"history"} and {*answer} - {"by_faces"} == KEYS)
+            and {*faces} - {"forms"} == {"history"} and faces.get("forms", SHOWN) == SHOWN and {*answer} - {"by_faces"} == KEYS)
 
 
 def fresh(answer, history, direct):
     """Is this still the answer to what is asked for?"""
-    return answer["history"] == digest(history) and (direct and digest(direct)) == answer.get("by_faces", {}).get("history")
+    return answer["history"] == digest(history) and ("by_faces" in answer) is bool(direct) and (not direct or answer["by_faces"].get("history") == digest(direct))
+
+
+def ours(answers, doc):
+    """Is this a file with the answers of this design?"""
+    return {*answers} == {"format", "design", "parts"} and answers["format"] == FORMAT and answers["design"] == doc["id"]
 
 
 def settled(path, doc, chains):
-    """The answers that a design has already, as far as they still belong to it, and tell its part from all the others that it has now."""
-    old, made = json.loads(kept(path).read_bytes())["parts"] if kept(path).is_file() else {}, list(forms(doc, chains))
-    old = {name: old[name] for history, direct in made if (name := history["id"]) in old and intact(old[name]) and bare(old[name]) and fresh(old[name], history, direct)}
-    vague = {name for name, _ in alike(old, {history["id"]: (history, body) for (history, _), body in zip(made, bodies(doc, chains))})} if old else ()
+    """The answers that a design has already, as far as the check finds nothing wrong with them, and they tell their part from all the others that the
+    design has now."""
+    saved = json.loads(kept(path).read_bytes()) if kept(path).is_file() else {}
+    if not ours(saved, doc):
+        return {}
+    old, made = {}, {}
+    for edits, (history, direct), body in zip(names(doc, chains), forms(doc, chains), bodies(doc, chains)):
+        name = history["id"]
+        made[name] = history, body
+        if name in saved["parts"] and not faults(saved["parts"][name], history, direct, asked_for(doc, edits), body):
+            old[name] = saved["parts"][name]
+    vague = {name for name, _ in alike(old, made)}
     return {name: answer for name, answer in old.items() if name not in vague}
+
+
+def asked_for(doc, edits):
+    """The steps of a design after some edits, such as `wider--taller`."""
+    return steps.design(doc, edits.split("--") if edits else [])
 
 
 def bodies(doc, chains):
     """Every part of a design, for the recipe checker."""
     like = recipe.Body([])
-    return [recipe.Body(steps.design(doc, name.split("--") if name else []), like) for name in names(doc, chains)]
+    return [recipe.Body(asked_for(doc, name), like) for name in names(doc, chains)]
 
 
 def alike(answers, made):
@@ -346,16 +366,24 @@ def settle(options, paths):
     docs = {path: read(path) for path in paths}
     for doc, _ in docs.values():
         design.check(doc)
-    kernels = {}
+    if unknown := {*options.same_forms} - {history["id"] for asked in docs.values() for history, direct in forms(*asked) if direct}:
+        raise ValueError(f"no edit by faces is called {', '.join(sorted(unknown))}")
+    kernels, own = {}, {}
     for adapter in options.adapter:
         hello = ask(adapter, dict(op="hello"))
         if hello["status"] != "hello":
             raise ValueError(f"{adapter} is not an adapter")
-        kernels[f"{hello['kernel']} {hello['version']}"] = adapter
+        name = f"{hello['kernel']} {hello['version']}"
+        if name in kernels:
+            raise ValueError(f"two adapters are called {name}, and an answer could not tell them apart")
+        kernels[name], own[name] = adapter, hello["kernel"]
     if len(makers(kernels)) < 2:
         raise ValueError("it takes two kernels that share no code")
     with ProcessPoolExecutor(options.jobs) as pool:
         old = dict(zip(docs, pool.map(settled, docs, *zip(*docs.values()))))
+    # What is settled stays, and says it too.
+    for there in old.values():
+        there |= {name: signed(there[name] | dict(by_faces=there[name]["by_faces"] | dict(forms=SHOWN))) for name in options.same_forms if name in there}
     parts = [(path, k, history, direct) for path, asked in docs.items() for k, (history, direct) in enumerate(forms(*asked)) if history["id"] not in old[path]]
     if not parts:
         return {path: dict(format=FORMAT, design=doc["id"], parts=old[path]) for path, (doc, _) in docs.items()}
@@ -381,7 +409,7 @@ def settle(options, paths):
             history=digest(history), evidence="agreed", kernels={}, points=found["points"])
         trials.setdefault(two, []).append((name, history, numbers | found["pairs"]))
     with tempfile.TemporaryDirectory(dir=options.work) as folder:
-        judge(options, Path(folder), docs, kernels, answers, trials, {history["id"]: found["impossible"] for (_, _, history, _), found in zip(parts, support)})
+        judge(options, Path(folder), docs, kernels, own, answers, trials, {history["id"]: found["impossible"] for (_, _, history, _), found in zip(parts, support)})
     for (path, _, history, _), found in zip(parts, support):
         answers[path]["parts"][history["id"]] = signed(answers[path]["parts"][history["id"]])
         print(f"{history['id']}: {found['planted'] + len(found['impossible'])} mistakes planted, {len(found['impossible'])} make no part")
@@ -391,9 +419,9 @@ def settle(options, paths):
     return answers
 
 
-def judge(options, folder, docs, kernels, answers, trials, impossible):
+def judge(options, folder, docs, kernels, own, answers, trials, impossible):
     """Each part against that of the other kernel, then what every kernel makes, by steps and by faces, and at last the mistakes. `impossible`
-    has those of each part that ask for something that no kernel can make."""
+    has those of each part that ask for something that no kernel can make, and `own` the name of each kernel without its version."""
     pairs = {name: two for two, some in trials.items() for name, _, _ in some}
     for k, ((one, other), left) in enumerate(trials.items()):
         for finer in FINER:
@@ -417,8 +445,8 @@ def judge(options, folder, docs, kernels, answers, trials, impossible):
             answer = answers[path]["parts"][history["id"]]
             answer["kernels"][kernel] = told(rows[history["id"]])
             if direct:
-                answer["by_faces"] = dict(history=digest(direct))
-                faces.setdefault(history["id"], []).append(told(rows[by_faces(history["id"])]))
+                answer["by_faces"] = dict(history=digest(direct)) | (dict(forms=SHOWN) if history["id"] in options.same_forms else {})
+                faces.setdefault(history["id"], {})[kernel] = told(rows[by_faces(history["id"])])
     for answer in answers.values():
         for name, part in answer["parts"].items():
             # Now with every test point. It has to be the two whose shapes were compared.
@@ -426,9 +454,14 @@ def judge(options, folder, docs, kernels, answers, trials, impossible):
                 raise ValueError(f"{name}: {' and '.join(pairs[name])} do not both get it right: {json.dumps(part['kernels'])[:600]}")
             # The answer rests on these two, so it names no other.
             part["kernels"] = {kernel: part["kernels"][kernel] for kernel in pairs[name]}
-            made = faces.get(name, [])
-            if any(got in ("wrong", "close") for got in made) and not any(type(got) is dict for got in made):
-                raise ValueError(f"{name}: no kernel makes this part by faces, and one makes another. Its two forms may ask for different parts")
+            made = faces.get(name, {})
+            others = {kernel for kernel, got in made.items() if got in ("wrong", "close")}
+            if others and not any(type(got) is dict for got in made.values()):
+                if name not in options.same_forms:
+                    raise ValueError(f"{name}: no kernel makes this part by faces, and one makes another. Its two forms may ask for different parts. If it was "
+                                     "shown without a kernel that they ask for the same, --same-forms says so")
+                if len({own[kernel] for kernel in others}) > 1:
+                    raise ValueError(f"{name}: no kernel makes this part by faces, and two make another. Somebody has to look whether its two forms ask for the same part")
     plans, left, said = folder / "plans", [], {}
     plans.mkdir()
     for path, k, history, _ in asked:
@@ -477,40 +510,56 @@ def written(value, depth=4, margin=""):
     return f"{{\n{inner}\n{margin}}}"
 
 
+def faults(answer, history, direct, asked, body):
+    """What is wrong with the answer of a part, without a kernel. Whatever is in the file, it says so and does not end."""
+    try:
+        return amiss(answer, history, direct, asked, body)
+    except Exception as error:
+        return [f"it does not have the form of an answer: {type(error).__name__} {error}"]
+
+
+def amiss(answer, history, direct, asked, body):
+    """The same for an answer that has everything that belongs to one."""
+    if not intact(answer):
+        return ["the answer is not as it was settled"]
+    if not fresh(answer, history, direct):
+        return ["it has changed since it was settled"]
+    if recipe.parting(asked, steps.history(history)) is not None:
+        return ["the compiled history does not have the steps of the design"]
+    if len(makers(agreeing(answer))) < 2 or answer["evidence"] != "agreed":
+        return ["no two kernels agree on it"]
+    if not bare(answer):
+        return ["it says more than which two kernels agree"]
+    if answer["shells"] != 1:
+        return ["a design is one piece"]
+    if not all(answer["points"].get(f["name"]) for f in history["features"]):
+        return ["not every step has test points"]
+    out = []
+    try:
+        if body.zones():
+            out.append("the recipe checker does not decide it everywhere")
+        near = clearance(body, answer["points"])
+        if not math.isclose(near, answer["clearance"], rel_tol=1e-9):
+            out.append(f"the closest test point is {near:.6g} mm from the surface")
+    except ValueError as error:
+        out.append(str(error))
+    return out
+
+
 def checked(path):
     """What is wrong with the answers of a design, without a kernel."""
     (doc, chains), answers, wrong = read(path), json.loads(kept(path).read_bytes()), []
     made, found, like = list(forms(doc, chains)), {}, recipe.Body([])
-    if {*answers} != {"format", "design", "parts"} or answers["format"] != FORMAT or answers["design"] != doc["id"] or list(answers["parts"]) != [history["id"] for history, _ in made]:
+    if not ours(answers, doc) or list(answers["parts"]) != [history["id"] for history, _ in made]:
         return [f"{doc['id']}: these are not the answers of this design"]
     for edits, (history, direct) in zip(names(doc, chains), made):
-        name = history["id"]
-        answer, asked = answers["parts"][name], steps.design(doc, edits.split("--") if edits else [])
-        if not intact(answer):
-            wrong.append(f"{name}: the answer is not as it was settled")
-        elif not fresh(answer, history, direct):
-            wrong.append(f"{name}: it has changed since it was settled")
-        elif recipe.parting(asked, steps.history(history)) is not None:
-            wrong.append(f"{name}: the compiled history does not have the steps of the design")
-        elif len(makers(agreeing(answer))) < 2 or answer["evidence"] != "agreed":
-            wrong.append(f"{name}: no two kernels agree on it")
-        elif not bare(answer):
-            wrong.append(f"{name}: it says more than which two kernels agree")
-        elif answer["shells"] != 1:
-            wrong.append(f"{name}: a design is one piece")
-        elif not all(answer["points"].get(f["name"]) for f in history["features"]):
-            wrong.append(f"{name}: not every step has test points")
-        else:
-            try:
-                body = recipe.Body(asked, like)
-                found[name] = history, body
-                if body.zones():
-                    wrong.append(f"{name}: the recipe checker does not decide it everywhere")
-                near = clearance(body, answer["points"])
-                if not math.isclose(near, answer["clearance"], rel_tol=1e-9):
-                    wrong.append(f"{name}: the closest test point is {near:.6g} mm from the surface")
-            except ValueError as error:
-                wrong.append(f"{name}: {error}")
+        name, asked = history["id"], asked_for(doc, edits)
+        try:
+            found[name] = history, recipe.Body(asked, like)
+        except ValueError as error:
+            wrong.append(f"{name}: {error}")
+            continue
+        wrong += [f"{name}: {said}" for said in faults(answers["parts"][name], history, direct, asked, found[name][1])]
     return wrong or [f"{name}: no test point shows that it is another part than {other}" for name, other in alike(answers["parts"], found)]
 
 
@@ -521,6 +570,8 @@ def main():
     p.add_argument("--cases", type=Path, help="write a suite with every design, before and after each edit, and each edit by faces")
     p.add_argument("--write", action="store_true", help="settle the answers and write them")
     p.add_argument("--adapter", action="append", default=[], help="of a kernel. The first one also builds the planted mistakes")
+    p.add_argument("--same-forms", nargs="+", default=[], metavar="EDIT", help="such as clevis--no-oil: edits of which something else than a kernel has shown that both "
+                   "forms ask for the same part. Name all of them, and not only those that a kernel gets wrong")
     p.add_argument("--cli", help="the lupabench program")
     p.add_argument("--work", type=Path, help="where to put temporary files")
     p.add_argument("--jobs", type=int, default=4)

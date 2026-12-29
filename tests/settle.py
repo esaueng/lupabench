@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -185,6 +186,7 @@ class Answers(unittest.TestCase):
                 refused=lambda a: part(a)["kernels"].update({"third 1.0": "refused"}),
                 third=lambda a: part(a)["kernels"].update({"third 1.0": numbers}),
                 faces=lambda a: part(a)["by_faces"].update(kernels={"third 1.0": "unsupported-feature"}),
+                forms=lambda a: part(a)["by_faces"].update(forms="third 1.0 is wrong"),
                 time=lambda a: next(iter(part(a)["kernels"].values())).update(seconds=1.0),
                 box=lambda a: next(iter(part(a)["kernels"].values()))["bbox"].update({"third 1.0": "refused"}),
                 own_box=lambda a: part(a)["bbox"].update({"third 1.0": "refused"}),
@@ -192,6 +194,61 @@ class Answers(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.wrong(change), ["clevis--no-oil: it says more than which two kernels agree"])
                 self.assertEqual({*self.answers["parts"]} - {*settle.settled(self.path, *settle.read(self.path))}, {"clevis--no-oil"})
+
+    def test_only_an_edit_by_faces_has_two_forms(self):
+        """What was shown of them stands with such an edit alone."""
+        self.assertEqual(self.wrong(lambda a: a["parts"]["clevis--no-oil"]["by_faces"].update(forms="shown without a kernel")), [])
+        for faces in dict(history=None, forms="shown without a kernel"), dict(forms="shown without a kernel"), dict(history=None), {}:
+            with self.subTest(faces):
+                self.assertEqual(self.wrong(lambda a: a["parts"]["clevis"].update(by_faces=faces)), ["clevis: it has changed since it was settled"])
+        self.assertEqual(self.wrong(lambda a: a["parts"]["clevis--no-oil"].pop("by_faces")), ["clevis--no-oil: it has changed since it was settled"])
+
+    def test_only_what_the_check_accepts_is_kept(self):
+        """Anything else is settled again, and nothing is added to it."""
+        kept, part = lambda: {*settle.settled(self.path, *settle.read(self.path))}, lambda a: a["parts"]["clevis--no-oil"]
+        self.assertEqual((self.wrong(), kept()), ([], {*self.answers["parts"]}))
+        for name, change in dict(shells=lambda a: part(a).update(shells=2), evidence=lambda a: part(a).update(evidence="exact"), clearance=lambda a: part(a).update(clearance=1.0),
+                                 points=lambda a: part(a)["points"].pop(next(iter(part(a)["points"]))), missing=lambda a: part(a).pop("evidence")).items():
+            with self.subTest(name):
+                self.assertEqual(len(self.wrong(change)), 1)
+                self.assertEqual({*self.answers["parts"]} - kept(), {"clevis--no-oil"})
+        for name, change in dict(design=lambda a: a.update(design="jar-lid"), format=lambda a: a.update(format="lupabench.answers/2"), more=lambda a: a.update(note="more")).items():
+            with self.subTest(name):
+                self.assertEqual((self.wrong(change), kept()), (["clevis: these are not the answers of this design"], set()))
+
+    def faults(self, name, answer, signed=True):
+        """The same for the answer of one part, without all the others."""
+        history, direct = {history["id"]: (history, direct) for history, direct in settle.forms(self.doc)}[name]
+        asked = settle.asked_for(self.doc, name.partition("--")[2])
+        return settle.faults(settle.signed(answer) if signed else answer, history, direct, asked, recipe.Body(asked, recipe.Body([])))
+
+    def test_an_answer_that_is_none(self):
+        """Something of it is missing or is something else. The check says so, and does not end."""
+        name = "clevis--no-oil"
+        whole = self.answers["parts"][name]
+        some = next(iter(whole["points"]))
+        self.assertEqual(self.faults(name, whole), [])
+        for change in [*(lambda a, key=key: a.pop(key) for key in whole if key != "digest"), lambda a: a.update(kernels=None), lambda a: a.update(by_faces=[]),
+                       lambda a: a["points"].update({some: 3}), lambda a: a["points"].update({some: [[[0, 0], True]]}), lambda a: a["bbox"].update(min=[0]),
+                       lambda a: a.update(volume=10**400), lambda a: a.update(clearance="near")]:
+            answer = copy.deepcopy(whole)
+            change(answer)
+            with self.subTest(answer):
+                self.assertEqual(len(self.faults(name, answer)), 1)
+        for answer in None, [], 1, {}, whole | dict(digest=None):
+            with self.subTest(answer):
+                self.assertEqual(len(self.faults(name, answer, signed=False)), 1)
+
+    def test_one_complaint_does_not_hide_another(self):
+        """A place that the recipe checker does not decide, and a test point on the other side."""
+        answer = copy.deepcopy(self.answers["parts"]["clevis"])
+        name, some = next(iter(answer["points"].items()))
+        some[0][1] = not some[0][1]
+        history, asked = next(iter(settle.forms(self.doc)))[0], settle.asked_for(self.doc, "")
+        body = recipe.Body(asked, recipe.Body([]))
+        with patch.object(body, "zones", return_value=[SimpleNamespace(gap=lambda p: math.inf)]):
+            self.assertEqual(settle.faults(settle.signed(answer), history, None, asked, body),
+                             ["the recipe checker does not decide it everywhere", f"a test point of step {name} is on the other side"])
 
     def test_two_versions_of_a_kernel_are_settled_again(self):
         numbers = {name: self.answers["parts"]["clevis"][name] for name in ("volume", "area", "bbox")}
@@ -350,15 +407,15 @@ class Points(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
             trials = lambda: {("a", "b"): [("fine", history, answer), ("coarse", history, answer)]}
             enough = 0.0008
-            settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, trials(), {})
+            settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, {}, trials(), {})
             self.assertEqual(asked, [(0.001, 0.02, 2), (0.0007, 0.014, 1)])
             enough = 0
             (Path(folder) / "plans").rmdir()
             with self.assertRaisesRegex(ValueError, "coarse: a and b do not make the same part"):
-                settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, trials(), {})
+                settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, {}, trials(), {})
             self.assertEqual(asked[2:], [(0.001, 0.02, 2), (0.0007, 0.014, 1), (0.0004, 0.008, 1)])
 
-    def judge(self, says, impossible=(), kernels="ab"):
+    def judge(self, says, impossible=(), kernels="ab", same_forms=(), own=None):
         """Kernels of which the first two make the same shape, and what the judge says of the finished part, of the edit by faces, and of the
         mistakes: a grade for each kernel."""
         body = dict(volume=1, area=1, bbox=dict(min=[0, 0, 0], max=[1, 1, 1]))
@@ -370,7 +427,7 @@ class Points(unittest.TestCase):
             out = {}
             for case, _ in records:
                 got = says.get(about or ("faces" if case.endswith("by-faces") else "steps"), "wrong" if about == "mistakes" else "right")
-                got = got if type(got) is str else got[kernels.index(kernel)]
+                got = got if type(got) is str else got[[name[-1] for name in kernels].index(kernel)]
                 # A timeout has no grade.
                 out[case] = dict(verdict=got) | (dict(grade=got, result=body) if got != "timeout" else {})
             return out
@@ -378,8 +435,8 @@ class Points(unittest.TestCase):
         parts = {name: body | dict(shells=1, clearance=1, points={}, kernels={}) for name in names}
         with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
             trials = {("a", "b"): [(name, design.history(POST), part) for name, part in parts.items()]}
-            settle.judge(None, Path(folder), {Path("post.json"): (POST, ())}, {name: name for name in kernels}, {Path("post.json"): dict(parts=parts)}, trials,
-                         {name: impossible for name in names})
+            settle.judge(SimpleNamespace(same_forms=same_forms), Path(folder), {Path("post.json"): (POST, ())}, {name: name for name in kernels},
+                         own or {name: name for name in kernels}, {Path("post.json"): dict(parts=parts)}, trials, {name: impossible for name in names})
         return [count for name, count in counts if name.startswith("mistakes")]
 
     def test_every_test_point_counts(self):
@@ -403,6 +460,30 @@ class Points(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "post--taller: no kernel makes this part by faces"):
                         self.judge(dict(faces=grades))
+        # If it was shown in another way that both ask for the same, it is the kernel. With two that make another part somebody has to look.
+        for grades, kernels, settled in ((("wrong", "refused"), "ab", True), (("refused", "close"), "ab", True), (("wrong", "refused", "refused"), "abc", True),
+                                         (("close", "wrong"), "ab", False), (("wrong", "refused", "wrong"), "abc", False), (("wrong", "right", "wrong"), "abc", True)):
+            with self.subTest(grades, shown=True):
+                asked = dict(says=dict(faces=grades) | ({} if len(kernels) == 2 else dict(steps=("right",) * 3)), kernels=kernels, same_forms=["post--taller"])
+                if settled:
+                    self.judge(**asked)
+                else:
+                    with self.assertRaisesRegex(ValueError, "post--taller: no kernel makes this part by faces, and two make another"):
+                        self.judge(**asked)
+        # Two versions of one kernel are one. Two kernels whose names begin alike are two.
+        asked = dict(says=dict(steps=("right",) * 4, faces=("refused", "refused", "wrong", "wrong")), same_forms=["post--taller"])
+        for kernels, whose, settled in ((["third c", "third d"], ["third", "third"], True), (["third exact c", "third exact 1 d"], ["third exact"] * 2, True),
+                                        (["third exact c", "third surface d"], ["third exact", "third surface"], False), (["third exact c", "third exact d"], ["third", "third exact"], False)):
+            own = dict(zip(["a", "b", *kernels], ["a", "b", *whose]))
+            with self.subTest(own):
+                if settled:
+                    self.judge(**asked, kernels=[*own], own=own)
+                else:
+                    with self.assertRaisesRegex(ValueError, "and two make another"):
+                        self.judge(**asked, kernels=[*own], own=own)
+        # That of another edit is no reason.
+        with self.assertRaisesRegex(ValueError, "--same-forms says so"):
+            self.judge(dict(faces=("wrong", "refused")), same_forms=["post"])
 
     def test_a_mistake_that_the_judge_has_not_seen(self):
         """A timeout does not show that the judge can tell. The next kernel makes the part, unless it is one that cannot be made."""
@@ -465,8 +546,9 @@ class Settling(unittest.TestCase):
         done = subprocess.run([sys.executable, "-B", ROOT / "tools/settle.py", self.path, *words], capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr
 
-    def settled(self, *kernels):
-        return self.run_("--write", "--check", "--cli", TOOLS[0], "--work", self.folder, *(word for path in kernels for word in ("--adapter", path)))
+    def settled(self, *kernels, same_forms=()):
+        return self.run_("--write", "--check", "--cli", TOOLS[0], "--work", self.folder, *(word for path in kernels for word in ("--adapter", path)),
+                         *(["--same-forms", *same_forms] if same_forms else []))
 
     def test_two_kernels_that_agree(self):
         status, text = self.settled(self.kernel("one"), self.kernel("two"))
@@ -479,6 +561,21 @@ class Settling(unittest.TestCase):
         self.assertEqual({kernel.split()[0] for kernel in answers["post"]["kernels"]}, {"one", "two"})
         # The toy cannot edit by faces, but it was asked to. The answer says nothing about that.
         self.assertEqual([*answers["post--taller"]["by_faces"]], ["history"])
+        # If it was shown without a kernel that both forms ask for the same part, it says so, whatever a kernel made of them.
+        # An answer that is there already says it as well, and nothing else of it changes.
+        for again in False, True:
+            with self.subTest(again=again):
+                if again:
+                    settle.kept(self.path).unlink()
+                status, text = self.settled(self.kernel("one"), self.kernel("two"), same_forms=["post--taller"])
+                self.assertEqual(status, 0, text)
+                shown = json.loads(settle.kept(self.path).read_bytes())["parts"]
+                self.assertEqual(shown["post--taller"], settle.signed(
+                    answers["post--taller"] | dict(by_faces=answers["post--taller"]["by_faces"] | dict(forms="shown without a kernel"))))
+                self.assertEqual(shown["post"], answers["post"])
+        status, text = self.settled(self.kernel("one"), self.kernel("two"), same_forms=["post--taller", "post--wider"])
+        self.assertEqual(status, 1, text)
+        self.assertIn("no edit by faces is called post--wider", text)
         # And the cases that come of it.
         status, text = self.run_("--cases", self.folder / "cases")
         self.assertEqual((status, text), (0, "3 cases written\n"))
@@ -510,7 +607,7 @@ class Settling(unittest.TestCase):
     def test_no_agreement(self):
         one = self.kernel("one")
         for others, words in [
-                ([], "two kernels that share no code"), ([one], "two kernels that share no code"),
+                ([], "two kernels that share no code"), ([one], "two adapters are called one "),
                 ([self.kernel("off", "body['volume'] *= 1 + 1e-5")], "no two kernels make the same part"),
                 ([self.kernel("shut", "got = dict(protocol='lupabench/1', status='refused', reason='no')")], "no two kernels make the same part"),
                 # The right numbers, and another shape.

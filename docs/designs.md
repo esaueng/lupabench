@@ -54,6 +54,9 @@ An answer is the volume, the area, the box and a few [test points](answers.md#te
 **The two forms of an edit must ask for the same part.** The edit by faces is judged against the answer from the changed design. If a kernel makes another part from it and none makes the right one, the design is not settled.
 If all of them refuse, it is.
 
+There is one way around that: something other than a kernel has shown that the two forms ask for the same part, such as elementary geometry. `--same-forms clevis--no-oil` says so, and the answer keeps it as `forms`. Then a kernel that makes another part is wrong.
+Name every edit for which it was shown, whatever the kernels make of it. If two kernels that share no code make another part and none makes the right one, that is not enough, and somebody has to look.
+
 A kernel that fails is never a reason to change a design. If fewer than two make the part, it has no answer yet, and the tool says so.
 
 A test point is at least 1/100,000 of the diagonal from the surface, and the judge asks for a mesh four times finer than the closest one. If a mistake is too small even for that, or changes nothing, the design is not settled.
