@@ -203,6 +203,19 @@ class Answers(unittest.TestCase):
                 self.assertEqual(self.wrong(lambda a: a["parts"]["clevis"].update(by_faces=faces)), ["clevis: it has changed since it was settled"])
         self.assertEqual(self.wrong(lambda a: a["parts"]["clevis--no-oil"].pop("by_faces")), ["clevis--no-oil: it has changed since it was settled"])
 
+    def test_only_what_the_check_accepts_is_kept(self):
+        """Anything else is settled again, and nothing is added to it."""
+        kept, part = lambda: {*settle.settled(self.path, *settle.read(self.path))}, lambda a: a["parts"]["clevis--no-oil"]
+        self.assertEqual((self.wrong(), kept()), ([], {*self.answers["parts"]}))
+        for name, change in dict(shells=lambda a: part(a).update(shells=2), evidence=lambda a: part(a).update(evidence="exact"), clearance=lambda a: part(a).update(clearance=1.0),
+                                 points=lambda a: part(a)["points"].pop(next(iter(part(a)["points"])))).items():
+            with self.subTest(name):
+                self.assertEqual(len(self.wrong(change)), 1)
+                self.assertEqual({*self.answers["parts"]} - kept(), {"clevis--no-oil"})
+        for name, change in dict(design=lambda a: a.update(design="jar-lid"), format=lambda a: a.update(format="lupabench.answers/2"), more=lambda a: a.update(note="more")).items():
+            with self.subTest(name):
+                self.assertEqual((self.wrong(change), kept()), (["clevis: these are not the answers of this design"], set()))
+
     def test_two_versions_of_a_kernel_are_settled_again(self):
         numbers = {name: self.answers["parts"]["clevis"][name] for name in ("volume", "area", "bbox")}
         for one in "one 0", "", " ":
@@ -360,15 +373,15 @@ class Points(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
             trials = lambda: {("a", "b"): [("fine", history, answer), ("coarse", history, answer)]}
             enough = 0.0008
-            settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, trials(), {})
+            settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, {}, trials(), {})
             self.assertEqual(asked, [(0.001, 0.02, 2), (0.0007, 0.014, 1)])
             enough = 0
             (Path(folder) / "plans").rmdir()
             with self.assertRaisesRegex(ValueError, "coarse: a and b do not make the same part"):
-                settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, trials(), {})
+                settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, {}, trials(), {})
             self.assertEqual(asked[2:], [(0.001, 0.02, 2), (0.0007, 0.014, 1), (0.0004, 0.008, 1)])
 
-    def judge(self, says, impossible=(), kernels="ab", same_forms=()):
+    def judge(self, says, impossible=(), kernels="ab", same_forms=(), own=None):
         """Kernels of which the first two make the same shape, and what the judge says of the finished part, of the edit by faces, and of the
         mistakes: a grade for each kernel."""
         body = dict(volume=1, area=1, bbox=dict(min=[0, 0, 0], max=[1, 1, 1]))
@@ -389,7 +402,7 @@ class Points(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
             trials = {("a", "b"): [(name, design.history(POST), part) for name, part in parts.items()]}
             settle.judge(SimpleNamespace(same_forms=same_forms), Path(folder), {Path("post.json"): (POST, ())}, {name: name for name in kernels},
-                         {Path("post.json"): dict(parts=parts)}, trials, {name: impossible for name in names})
+                         own or {name: name for name in kernels}, {Path("post.json"): dict(parts=parts)}, trials, {name: impossible for name in names})
         return [count for name, count in counts if name.startswith("mistakes")]
 
     def test_every_test_point_counts(self):
@@ -425,9 +438,15 @@ class Points(unittest.TestCase):
                         self.judge(**asked)
         # Two versions of one kernel are one. Two kernels whose names begin alike are two.
         asked = dict(says=dict(steps=("right",) * 4, faces=("refused", "refused", "wrong", "wrong")), same_forms=["post--taller"])
-        self.judge(**asked, kernels=["a", "b", "third c", "third d"])
-        with self.assertRaisesRegex(ValueError, "and two make another"):
-            self.judge(**asked, kernels=["a", "b", "third exact c", "third surface d"])
+        for kernels, whose, settled in ((["third c", "third d"], ["third", "third"], True), (["third exact c", "third exact 1 d"], ["third exact"] * 2, True),
+                                        (["third exact c", "third surface d"], ["third exact", "third surface"], False), (["third exact c", "third exact d"], ["third", "third exact"], False)):
+            own = dict(zip(["a", "b", *kernels], ["a", "b", *whose]))
+            with self.subTest(own):
+                if settled:
+                    self.judge(**asked, kernels=[*own], own=own)
+                else:
+                    with self.assertRaisesRegex(ValueError, "and two make another"):
+                        self.judge(**asked, kernels=[*own], own=own)
         # That of another edit is no reason.
         with self.assertRaisesRegex(ValueError, "--same-forms says so"):
             self.judge(dict(faces=("wrong", "refused")), same_forms=["post"])
