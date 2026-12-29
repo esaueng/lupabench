@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "cabinet-door",
+ "edits": [
+  "bigger-hinge-pins",
+  "deeper-sign",
+  "no-lock"
+ ],
+ "refuse": {
+  "edit": "bigger-hinge-pins",
+  "set": {
+   "radius": "2 * height"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    20,
+    210,
+    -10
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    0,
+    -1
+   ]
+  },
+  "size": 10,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "taller",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "height": "height + 30"
+  },
+  "keeps": "frame-edge"
+ }
+}

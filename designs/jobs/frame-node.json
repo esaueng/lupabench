@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "frame-node",
+ "edits": [
+  "bigger-bolts",
+  "deeper-sockets",
+  "no-set-screws"
+ ],
+ "refuse": {
+  "edit": "bigger-bolts",
+  "set": {
+   "radius": "6 * reach"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    0,
+    20,
+    -64
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 20,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "thicker-tubes",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "round": "round + 2"
+  },
+  "keeps": "foot"
+ }
+}

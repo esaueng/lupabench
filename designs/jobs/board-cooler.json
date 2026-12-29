@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "board-cooler",
+ "edits": [
+  "bigger-screws",
+  "taller-fins",
+  "no-probe"
+ ],
+ "refuse": {
+  "edit": "bigger-screws",
+  "set": {
+   "radius": "2 * length"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    30,
+    0,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 20,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "wider-pad",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "pad": "pad + 4"
+  },
+  "keeps": "corners"
+ }
+}

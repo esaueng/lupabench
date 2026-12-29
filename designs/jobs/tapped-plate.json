@@ -1,0 +1,51 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "tapped-plate",
+ "edits": [
+  "bigger-pins",
+  "deeper-pocket",
+  "tighter-pocket"
+ ],
+ "refuse": {
+  "edit": "tighter-pocket",
+  "set": {
+   "radius": "1.1 * wide"
+  },
+  "request": "N3",
+  "room": "wide",
+  "why": "No face beside its edge is wide enough"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    0,
+    52.5,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 15,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "thicker",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "thick": "thick + 2"
+  },
+  "keeps": "corners"
+ }
+}

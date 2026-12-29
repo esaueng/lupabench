@@ -1,0 +1,260 @@
+{
+ "entities": {
+  "F0": {
+   "profiles": {
+    "P": {
+     "loops": [
+      {
+       "is_outer": true,
+       "profile_curves": [
+        {
+         "end_point": {
+          "x": 0.04,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.04,
+          "y": 0.03,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.04,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.0,
+          "y": 0.03,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.04,
+          "y": 0.03,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.0,
+          "y": 0.03,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "transform": {
+    "origin": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 0.0
+    },
+    "x_axis": {
+     "x": 1,
+     "y": 0,
+     "z": 0
+    },
+    "y_axis": {
+     "x": 0,
+     "y": 1,
+     "z": 0
+    },
+    "z_axis": {
+     "x": 0,
+     "y": 0,
+     "z": 1
+    }
+   },
+   "type": "Sketch"
+  },
+  "F1": {
+   "extent_one": {
+    "distance": {
+     "value": 0.01
+    },
+    "taper_angle": {
+     "value": 0.0
+    },
+    "type": "DistanceExtentDefinition"
+   },
+   "extent_type": "OneSideFeatureExtentType",
+   "name": "Extrude",
+   "operation": "NewBodyFeatureOperation",
+   "profiles": [
+    {
+     "profile": "P",
+     "sketch": "F0"
+    }
+   ],
+   "start_extent": {
+    "type": "ProfilePlaneStartDefinition"
+   },
+   "type": "ExtrudeFeature"
+  },
+  "F2": {
+   "profiles": {
+    "P": {
+     "loops": [
+      {
+       "is_outer": true,
+       "profile_curves": [
+        {
+         "end_point": {
+          "x": 0.03,
+          "y": 0.01,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.01,
+          "y": 0.01,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.03,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.03,
+          "y": 0.01,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.01,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.03,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.01,
+          "y": 0.01,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.01,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "transform": {
+    "origin": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 0.01
+    },
+    "x_axis": {
+     "x": 1,
+     "y": 0,
+     "z": 0
+    },
+    "y_axis": {
+     "x": 0,
+     "y": 1,
+     "z": 0
+    },
+    "z_axis": {
+     "x": 0,
+     "y": 0,
+     "z": 1
+    }
+   },
+   "type": "Sketch"
+  },
+  "F3": {
+   "extent_one": {
+    "distance": {
+     "value": -0.004
+    },
+    "taper_angle": {
+     "value": 0.0
+    },
+    "type": "DistanceExtentDefinition"
+   },
+   "extent_type": "OneSideFeatureExtentType",
+   "name": "Extrude",
+   "operation": "CutFeatureOperation",
+   "profiles": [
+    {
+     "profile": "P",
+     "sketch": "F2"
+    }
+   ],
+   "start_extent": {
+    "type": "ProfilePlaneStartDefinition"
+   },
+   "type": "ExtrudeFeature"
+  }
+ },
+ "properties": {
+  "bounding_box": {
+   "max_point": {
+    "x": 0.04,
+    "y": 0.03,
+    "z": 0.01
+   },
+   "min_point": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+   }
+  }
+ },
+ "sequence": [
+  {
+   "entity": "F0",
+   "type": "Sketch"
+  },
+  {
+   "entity": "F1",
+   "type": "ExtrudeFeature"
+  },
+  {
+   "entity": "F2",
+   "type": "Sketch"
+  },
+  {
+   "entity": "F3",
+   "type": "ExtrudeFeature"
+  }
+ ]
+}

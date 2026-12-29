@@ -1,0 +1,58 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "jar-lid",
+ "edits": [
+  "deeper-seal",
+  "no-lugs",
+  "no-seal"
+ ],
+ "refuse": {
+  "edit": "no-lugs",
+  "set": {
+   "faces": [
+    {
+     "type": "through",
+     "point": [
+      "outside / 4",
+      0,
+      "-height / 2"
+     ]
+    }
+   ]
+  },
+  "request": "N5",
+  "why": "There is no face"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    14,
+    0,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    1,
+    0
+   ]
+  },
+  "size": 20,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "wider",
+  "covers": [
+   "K3"
+  ],
+  "change": {
+   "outside": "outside + 4"
+  },
+  "keeps": null
+ }
+}

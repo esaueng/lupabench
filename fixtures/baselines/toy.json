@@ -1,0 +1,23 @@
+{
+  "format": "lupabench.baseline/1",
+  "run": {
+    "corpus": "fixtures/deepcad/synthetic",
+    "split": "all",
+    "seed": 1,
+    "count": null,
+    "kernel": "toy 0.1.0",
+    "reference": "box"
+  },
+  "cases": {
+    "box": "match",
+    "history-misses-reference": "reference-invalid",
+    "intersect-blocks": "unsupported-feature",
+    "join-two-blocks": "unsupported-feature",
+    "plate-with-hole": "unsupported-feature",
+    "pocket-cut": "unsupported-feature",
+    "slot-arcs": "unsupported-feature",
+    "symmetric-disc": "unsupported-feature",
+    "two-sided-block": "match",
+    "unsupported-revolve": "unsupported-feature"
+  }
+}

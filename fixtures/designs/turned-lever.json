@@ -1,0 +1,57 @@
+{"format": "lupabench.design/1", "id": "turned-lever", "family": "lever",
+ "purpose": "Turns a valve by 90 degrees. The square end sits on the valve, and a rod slides in the slot. The machine stands at an angle.",
+ "covers": ["A1", "A2", "A3", "C1", "D7", "J7"],
+ "dimensions": {
+   "reach":  {"value": 90, "min": 60, "max": 150},
+   "width":  {"value": 28, "min": 16, "max": 40},
+   "plate":  {"value": 8,  "min": 4,  "max": 15},
+   "boss":   {"value": 20, "min": 10, "max": 30},
+   "square": {"value": 12, "min": 6,  "max": 20},
+   "slot":   {"value": 9,  "min": 4,  "max": 14},
+   "travel": {"value": 24, "min": 8,  "max": 60},
+   "lean":   {"value": 17, "min": 0,  "max": 45}},
+ "limits": [
+   "square * sqrt(2) + 4 <= width",
+   "slot + 6 <= width",
+   "plate + 3 <= boss",
+   "width / 2 + travel + slot / 2 + 3 <= reach"],
+ "steps": [
+   {"id": "arm", "type": "extrude", "operation": "new", "covers": ["A2", "A3"], "from": 0, "to": "plate",
+    "sketch": {
+      "frame": {"origin": [100, -40, 15], "x": ["cos(lean)", "sin(lean)", 0], "y": ["-sin(lean)", "cos(lean)", 0]},
+      "regions": [{
+        "outer": {"path": [
+          {"to": ["reach", "-width / 2"]},
+          {"to": ["reach", "width / 2"], "center": ["reach", 0], "turn": "left"},
+          {"to": [0, "width / 2"]},
+          {"to": [0, "-width / 2"], "center": [0, 0], "turn": "left"}]},
+        "holes": [{"path": [
+          {"to": ["reach", "slot / 2"]},
+          {"to": ["reach", "-slot / 2"], "center": ["reach", 0], "turn": "right"},
+          {"to": ["reach - travel", "-slot / 2"]},
+          {"to": ["reach - travel", "slot / 2"], "center": ["reach - travel", 0], "turn": "right"}]}]}]}},
+   {"id": "boss", "type": "extrude", "operation": "join", "needs": ["arm"], "covers": ["C1"], "from": 0, "to": "boss",
+    "sketch": {
+      "frame": {"origin": [100, -40, 15], "x": ["cos(lean)", "sin(lean)", 0], "y": ["-sin(lean)", "cos(lean)", 0]},
+      "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "width"}}}]}},
+   {"id": "square", "type": "extrude", "operation": "cut", "needs": ["arm", "boss"], "from": -1, "to": "boss + 1",
+    "sketch": {
+      "frame": {"origin": [100, -40, 15], "x": ["cos(lean + 45)", "sin(lean + 45)", 0], "y": ["-sin(lean + 45)", "cos(lean + 45)", 0]},
+      "regions": [{"outer": {"rectangle": {"from": ["-square / 2", "-square / 2"], "to": ["square / 2", "square / 2"]}}}]}}],
+ "edits": [
+   {"id": "longer-slot", "covers": ["I4"], "change": {"travel": "travel + 10"}},
+   {"id": "lower-boss", "covers": ["I5"], "change": {"boss": "plate + (boss - plate) / 3"},
+    "direct": [{"type": "move_faces", "to": [100, -40, "15 + boss"], "faces": [{"type": "extreme", "direction": [0, 0, 1]}]}]},
+   {"id": "less-lean", "change": {"lean": 5}},
+   {"id": "no-boss", "covers": ["I8"], "remove": ["boss", "square"],
+    "add": [
+      {"after": "arm", "id": "square", "type": "extrude", "operation": "cut", "needs": ["arm"], "from": -1, "to": "plate + 1",
+       "sketch": {
+         "frame": {"origin": [100, -40, 15], "x": ["cos(lean + 45)", "sin(lean + 45)", 0], "y": ["-sin(lean + 45)", "cos(lean + 45)", 0]},
+         "regions": [{"outer": {"rectangle": {"from": ["-square / 2", "-square / 2"], "to": ["square / 2", "square / 2"]}}}]}}]},
+   {"id": "oil-hole", "covers": ["I14"],
+    "add": [
+      {"after": "boss", "id": "oil", "type": "extrude", "operation": "cut", "needs": ["arm"], "from": -1, "to": "plate + 1",
+       "sketch": {
+         "frame": {"origin": [100, -40, 15], "x": ["cos(lean)", "sin(lean)", 0], "y": ["-sin(lean)", "cos(lean)", 0]},
+         "regions": [{"outer": {"circle": {"center": ["width / 2 + 6", 0], "diameter": 3}}}]}}]}]}

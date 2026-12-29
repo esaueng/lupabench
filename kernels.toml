@@ -1,0 +1,85 @@
+# The kernels that LupaBench can test. docs/kernels.md explains an entry.
+#
+#   python3 -B tools/kernel.py run remus
+#
+# Every pool is a "report" here: this repository publishes no results of a kernel and holds none to a
+# baseline. In a copy of your own, hold a pool to "strict" or to a baseline that you keep.
+
+[remus]
+source = "https://github.com/esaueng/remus"
+ref = "main"
+# Remus pins its own toolchain. Its release profile uses fat LTO with one codegen unit, which
+# takes most of a hosted run to build. Neither changes floating point results.
+build = '''
+rustup toolchain install
+CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  cargo build --release --locked -p remus-lupabench-adapter
+'''
+adapter = "target/release/remus-lupabench-adapter"
+# The older build that `tools/kernel.py speed remus` compares with.
+speed = "cb12ea5fda4227690016646006c9d225aac1dba5"
+
+[remus.pools]
+precision = "report"
+boundary = "report"
+features = "report"
+refusals = "report"
+richer = "report"
+larger = "report"
+deepcad = "report"
+arcade = "report"
+zero = "report"
+synthetic = "report"
+
+[remus.wasm]
+build = "sh ../../tools/remus/wasm.sh"
+adapter = "target/remus-kernel.wasm"
+# With the reader of STEP files, for the size of the file.
+translators = "target/remus-step.wasm"
+
+# Its adapter is in this repository, and is written for one release. Move both to a newer release
+# together.
+[springrep]
+source = "https://github.com/springcraft-ai/springrep"
+ref = "2.6.1"
+build = "sh ../../tools/springrep/build.sh"
+adapter = "target/release/springrep-lupabench-adapter"
+
+[springrep.pools]
+precision = "report"
+boundary = "report"
+features = "report"
+refusals = "report"
+richer = "report"
+larger = "report"
+deepcad = "report"
+arcade = "report"
+zero = "report"
+synthetic = "report"
+
+[springrep.wasm]
+build = "sh ../../tools/springrep/wasm.sh"
+adapter = "target/springrep-kernel.wasm"
+translators = "target/springrep-step.wasm"
+
+# The adapter is in this repository too. An older Open CASCADE reads the reference files, so the
+# pools that need them would compare it with itself: synthetic, arcade and zero.
+[occt]
+source = "https://github.com/Open-Cascade-SAS/OCCT"
+ref = "V8_0_2"
+build = "sh ../../tools/occt/kernel.sh"
+adapter = "target/occt-lupabench-adapter"
+
+[occt.pools]
+precision = "report"
+boundary = "report"
+features = "report"
+refusals = "report"
+richer = "report"
+larger = "report"
+deepcad = "report"
+
+[occt.wasm]
+build = "sh ../../tools/occt/wasm.sh"
+adapter = "target/occt-kernel.wasm"
+translators = "target/occt-step.wasm"

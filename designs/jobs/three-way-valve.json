@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "three-way-valve",
+ "edits": [
+  "bigger-screws",
+  "deeper-seals",
+  "no-drain"
+ ],
+ "refuse": {
+  "edit": "bigger-screws",
+  "set": {
+   "radius": "6 * reach"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    68,
+    0,
+    52.5
+   ],
+   "x": [
+    0,
+    1,
+    0
+   ],
+   "y": [
+    0,
+    0,
+    -1
+   ]
+  },
+  "size": 15,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "longer-reach",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "reach": "reach + 6"
+  },
+  "keeps": "soft"
+ }
+}

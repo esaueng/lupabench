@@ -1,0 +1,544 @@
+"""The designs in `designs/`, their answers, and the tool that settles them.
+
+    python3 -B tests/settle.py [CLI TOY]
+
+With the program and the toy adapter it settles a small design with two kernels that are both the toy."""
+
+import copy
+import json
+import math
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import design
+import design_jobs
+import recipe
+import settle
+import steps
+
+TOOLS = [Path(word).resolve() for word in sys.argv[1:]]
+sys.argv = sys.argv[:1]
+PATHS = sorted((ROOT / "designs").glob("*.json"))
+DOCS = {path.stem: design.read(path.read_text(encoding="utf-8")) for path in PATHS}
+POST = {
+    "format": "lupabench.design/1", "id": "post", "family": "post", "purpose": "Holds a rope.", "covers": [],
+    "dimensions": {"wide": {"value": 20, "min": 10, "max": 40}, "tall": {"value": 50, "min": 20, "max": 90}},
+    "limits": ["wide < tall"],
+    "steps": [{"id": "post", "type": "extrude", "operation": "new", "from": 0, "to": "tall",
+               "sketch": {"frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]},
+                          "regions": [{"outer": {"rectangle": {"from": [0, 0], "to": ["wide", 12]}}}]}}],
+    "edits": [{"id": "taller", "change": {"tall": "tall + 6"}, "direct": [
+        {"type": "move_faces", "faces": [{"type": "extreme", "direction": [0, 0, 1]}], "to": [0, 0, "tall"]}]}],
+}
+# A kernel with another name that passes everything on to the toy. `spoil` changes its answer.
+STAND_IN = """
+import json, subprocess, sys
+asked = json.load(sys.stdin)
+got = json.loads(subprocess.run([{toy!r}], input=json.dumps(asked), capture_output=True, text=True).stdout)
+if got["status"] == "hello":
+    got["kernel"] = {name!r}
+if got["status"] == "ok":
+    body = got["body"]
+    {spoil}
+print(json.dumps(got))
+"""
+
+
+class Designs(unittest.TestCase):
+    def test_the_first_batch(self):
+        """Twenty designs of twenty families, from small to large, with at least five edits each. Three of them can also be done by faces."""
+        self.assertEqual(len(DOCS), 20)
+        self.assertEqual(len({doc["family"] for doc in DOCS.values()}), 20)
+        sizes = [len(doc["steps"]) for doc in DOCS.values()]
+        self.assertEqual([sum(low <= n <= high for n in sizes) for low, high in ((5, 10), (11, 25), (26, 60), (61, 150))], [5, 8, 5, 2])
+        for name, doc in DOCS.items():
+            with self.subTest(name):
+                self.assertEqual(doc["id"], name)
+                self.assertGreaterEqual(len(doc["edits"]), 5)
+                self.assertGreaterEqual(sum("direct" in edit for edit in doc["edits"]), 3)
+                self.assertEqual(len(design.check(doc)), len(doc["edits"]) + 1)
+                self.assertTrue(all(edit["covers"] for edit in doc["edits"]))
+
+    def test_what_they_cover(self):
+        """Every item that a design claims is in the list of test parts, and those of the first batch come from all its groups."""
+        listed = {line.split("|")[1].strip() for line in (ROOT / "docs/test-parts.md").read_text().splitlines() if line.startswith("|")}
+        covered = set()
+        for doc in DOCS.values():
+            for thing in (doc, *doc["steps"], *doc["edits"]):
+                covered |= set(thing.get("covers", []))
+        self.assertLessEqual(covered, listed)
+        self.assertLessEqual(set("ABCDEFGIJ"), {item[0] for item in covered})
+
+    def test_every_design_has_answers(self):
+        self.assertEqual(sorted(path.name for path in (ROOT / "designs/answers").iterdir()), [path.name for path in PATHS])
+        for path in PATHS:
+            answers = json.loads(settle.kept(path).read_bytes())
+            self.assertEqual([*answers["parts"]], [history["id"] for history, _ in settle.forms(*settle.read(path))])
+            for name, answer in answers["parts"].items():
+                with self.subTest(name):
+                    self.assertEqual(answer["evidence"], "agreed")
+                    # As the tool writes them.
+                    self.assertGreater(answer["clearance"], 1e-6 * math.dist(*answer["bbox"].values()))
+            self.assertEqual(settle.written(answers) + "\n", settle.kept(path).read_text())
+
+
+class Answers(unittest.TestCase):
+    """What a wrong answer looks like without a kernel."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "clevis.json"
+        (self.path.parent / "answers").mkdir()
+        self.doc, self.answers = DOCS["clevis"], json.loads(settle.kept(ROOT / "designs/clevis.json").read_bytes())
+        # Its job needs answers of its own.
+        (self.path.parent / "jobs").mkdir()
+        shutil.copy(ROOT / "designs/jobs/clevis.json", self.path.parent / "jobs")
+
+    def wrong(self, change=lambda answers: None, doc=None, signed=True):
+        """What the check says after a change. With a new digest it looks as if the tool had settled it like that."""
+        answers = copy.deepcopy(self.answers)
+        change(answers)
+        if signed:
+            answers["parts"] = {name: settle.signed(part) for name, part in answers["parts"].items()}
+        self.path.write_text(json.dumps(doc or self.doc))
+        settle.kept(self.path).write_text(json.dumps(answers))
+        return settle.checked(self.path)
+
+    def test_as_they_are(self):
+        self.assertEqual(self.wrong(), [])
+
+    def test_a_design_that_changed(self):
+        doc = copy.deepcopy(self.doc)
+        doc["dimensions"]["oil"]["value"] += 0.001
+        found = self.wrong(doc=doc)
+        self.assertTrue(found and all("has changed since it was settled" in line for line in found))
+        doc = copy.deepcopy(self.doc)
+        direct = next(edit for edit in doc["edits"] if "direct" in edit)
+        direct["direct"][0]["faces"].pop()
+        self.assertTrue(direct["direct"][0]["faces"])
+        self.assertIn("has changed", *self.wrong(doc=doc))
+        # An edit less, once one that the job does not need, and once one that it does.
+        needed = design_jobs.read(ROOT / "designs/clevis.json")[1]["edits"]
+        for mine in False, True:
+            left_out = next(edit for edit in self.doc["edits"] if (edit["id"] in needed) is mine)
+            doc = self.doc | dict(edits=[edit for edit in self.doc["edits"] if edit is not left_out])
+            if mine:
+                with self.assertRaisesRegex(design.DesignError, f"no edits are called {left_out['id']}"):
+                    self.wrong(doc=doc)
+            else:
+                self.assertIn("not the answers", *self.wrong(doc=doc))
+
+    def test_a_compiler_that_drops_a_step(self):
+        """If the answers were settled with it, they have the same mistake."""
+        good = design.history
+
+        def drops(doc):
+            made = good(doc)
+            return made | dict(features=made["features"][:-1])
+
+        def settled(answers):
+            for history, direct in settle.forms(*settle.read(ROOT / "designs/clevis.json")):
+                answer = answers["parts"][history["id"]]
+                answer["history"] = settle.digest(history)
+                if direct:
+                    answer["by_faces"]["history"] = settle.digest(direct)
+
+        with patch.object(design, "history", side_effect=drops):
+            found = self.wrong(settled)
+        self.assertEqual(len(found), len(self.answers["parts"]))
+        self.assertTrue(all("does not have the steps" in line for line in found))
+
+    def test_numbers_and_points(self):
+        part = lambda answers: answers["parts"]["clevis"]
+        first = lambda answers: next(iter(part(answers)["points"].values()))
+        for change, words in [
+                (lambda a: part(a).update(volume=part(a)["volume"] * (1 + 1e-5)), "no two kernels agree"),
+                (lambda a: part(a)["kernels"].update({kernel: "refused" for kernel in [*part(a)["kernels"]][1:]}), "no two kernels agree"),
+                (lambda a: part(a)["bbox"]["max"].__setitem__(0, part(a)["bbox"]["max"][0] + 1e-3), "no two kernels agree"),
+                # A box that is so large that its diagonal is not a number any more.
+                (lambda a: part(a)["bbox"].update(min=[-1e308, *part(a)["bbox"]["min"][1:]], max=[1e308, *part(a)["bbox"]["max"][1:]]), "no two kernels agree"),
+                (lambda a: part(a).update(evidence="checked"), "no two kernels agree"),
+                (lambda a: part(a).update(shells=2), "one piece"),
+                (lambda a: part(a)["points"].popitem(), "not every step has test points"),
+                (lambda a: first(a).clear(), "not every step has test points"),
+                (lambda a: first(a).append([first(a)[0][0], not first(a)[0][1]]), "on the other side"),
+                (lambda a: part(a).update(clearance=2 * part(a)["clearance"]), "mm from the surface"),
+                (lambda a: part(a).update(clearance=part(a)["clearance"] / 2), "mm from the surface"),
+                (lambda a: a.update(outcomes={"third 1.0": "refused"}), "not the answers"),
+                (lambda a: a.update(format="lupabench.answers/0"), "not the answers")]:
+            with self.subTest(words):
+                self.assertIn(words, *self.wrong(change))
+
+    def test_an_answer_names_only_who_agreed(self):
+        """What else a kernel did is no part of an answer. One that says so is refused, and settled again."""
+        part = lambda answers: answers["parts"]["clevis--no-oil"]
+        numbers = {name: part(self.answers)[name] for name in ("volume", "area", "bbox")}
+        for name, change in dict(
+                refused=lambda a: part(a)["kernels"].update({"third 1.0": "refused"}),
+                third=lambda a: part(a)["kernels"].update({"third 1.0": numbers}),
+                faces=lambda a: part(a)["by_faces"].update(kernels={"third 1.0": "unsupported-feature"}),
+                time=lambda a: next(iter(part(a)["kernels"].values())).update(seconds=1.0),
+                box=lambda a: next(iter(part(a)["kernels"].values()))["bbox"].update({"third 1.0": "refused"}),
+                own_box=lambda a: part(a)["bbox"].update({"third 1.0": "refused"}),
+                note=lambda a: part(a).update(note="third 1.0 refused")).items():
+            with self.subTest(name):
+                self.assertEqual(self.wrong(change), ["clevis--no-oil: it says more than which two kernels agree"])
+                self.assertEqual({*self.answers["parts"]} - {*settle.settled(self.path, *settle.read(self.path))}, {"clevis--no-oil"})
+
+    def test_two_versions_of_a_kernel_are_settled_again(self):
+        numbers = {name: self.answers["parts"]["clevis"][name] for name in ("volume", "area", "bbox")}
+        for one in "one 0", "", " ":
+            with self.subTest(one):
+                self.assertEqual(self.wrong(lambda a: a["parts"]["clevis"].update(kernels={one: numbers, "one 1": numbers})), ["clevis: no two kernels agree on it"])
+                self.assertEqual({*self.answers["parts"]} - {*settle.settled(self.path, *settle.read(self.path))}, {"clevis"})
+
+    def test_a_part_that_looks_like_another_one(self):
+        """The points of an answer have to tell it from what every other edit makes."""
+        plain, bigger = (recipe.Body(steps.design(self.doc, edits), recipe.Body([])) for edits in ([], ["bigger-pin"]))
+
+        def fewer(answers):
+            answer = answers["parts"]["clevis"]
+            answer["points"] = {name: [point for point in some if not settle.shows(bigger, point)] for name, some in answer["points"].items()}
+            answer["clearance"] = settle.clearance(plain, answer["points"])
+
+        self.assertEqual(self.wrong(fewer), ["clevis: no test point shows that it is another part than clevis--bigger-pin"])
+
+    def test_every_change_shows(self):
+        """Whatever it is, also if everything else would still hold."""
+        part = self.answers["parts"]["clevis--no-oil"]
+        self.assertTrue(settle.intact(part))
+        count = 0
+
+        def change(value):
+            """The value with one thing in it changed, for each thing."""
+            if isinstance(value, dict):
+                for name, some in value.items():
+                    yield {other: one for other, one in value.items() if other != name}
+                    yield from (value | {name: new} for new in change(some))
+            elif isinstance(value, list):
+                yield value[:-1]
+                yield from (value[:k] + [new] + value[k + 1 :] for k, some in enumerate(value) for new in change(some))
+            elif isinstance(value, bool):
+                yield not value
+            elif isinstance(value, (int, float)):
+                yield from (value + 1, value * (1 + 1e-15) + 1e-15, 1e308, math.inf, math.nan)
+            else:
+                yield value + " "
+
+        for new in change(part):
+            count += 1
+            self.assertFalse(settle.intact(new), new)
+        self.assertGreater(count, 500)
+        # A point that is as far from the surface as before, and on its side.
+        point = lambda a: next(iter(a["parts"]["clevis"]["points"].values()))[0][0]
+        for far in 1.0, 1e8, 1e308, math.nan:
+            with self.subTest(far):
+                self.assertEqual(self.wrong(lambda a: point(a).__setitem__(0, point(a)[0] - far), signed=False), ["clevis: the answer is not as it was settled"])
+
+    def test_one_kernel_under_two_versions_is_one(self):
+        numbers = {name: self.answers["parts"]["clevis"][name] for name in ("volume", "area", "bbox")}
+        self.assertIn("no two kernels agree", *self.wrong(lambda a: a["parts"]["clevis"].update(kernels={"OCCT 8.0.2": numbers, "OCCT 7.6.3": numbers})))
+
+    def test_a_point_far_from_the_part(self):
+        """An edit takes away something long. The point that shows it lies where nothing is any more, and belongs to the answer."""
+        doc = json.loads(json.dumps(POST))
+        far = [dict(outer=dict(rectangle={"from": [0, 0], "to": [2, 2]}))]
+        post = doc["steps"][0]
+        doc["steps"].append(post | dict(id="rod", operation="join", to=1000, needs=["post"], sketch=post["sketch"] | dict(regions=far)))
+        doc["edits"] = [dict(id="no-rod", remove=["rod"])]
+        design.check(doc)
+        path = self.path.parent / "post.json"
+        path.write_text(json.dumps(doc))
+        parts = {}
+        for k, (history, _) in enumerate(settle.forms(doc)):
+            found = settle.supported(path, k)
+            self.assertEqual(found["missed"], [])
+            numbers = dict(volume=1.0, area=1.0, bbox=dict(min=[0, 0, 0], max=[20, 12, 50 if k else 1000]))
+            parts[history["id"]] = settle.signed(numbers | dict(shells=1, clearance=found["clearance"], history=settle.digest(history), evidence="agreed",
+                                                                kernels=dict(one=numbers, two=numbers), points=found["points"]))
+        self.assertGreater(max(p[2] for some in parts["post--no-rod"]["points"].values() for p, _ in some), 400)
+        settle.kept(path).write_text(json.dumps(dict(format=settle.FORMAT, design="post", parts=parts)))
+        self.assertEqual(settle.checked(path), [])
+
+    def test_a_place_that_is_not_decided(self):
+        """Two bevels leave next to nothing of an edge. A design must not have that."""
+        spot = lambda *p: dict(type="through", point=[*p])
+        for wide, words in (2.5, []), (2.000000001, ["the recipe checker does not decide it everywhere"]):
+            bevel = dict(id="bevel", type="chamfer", needs=["post"], distance=2, edges=[spot(0, 0, 25), spot("wide / 2", 0, "tall")])
+            doc = POST | dict(dimensions=POST["dimensions"] | dict(wide=dict(value=wide, min=1, max=40)), steps=[*POST["steps"], bevel], edits=[])
+            history = design.history(doc)
+            numbers, points = dict(volume=100.0, area=100.0, bbox=dict(min=[0, 0, 0], max=[wide, 12, 50])), [[[1.0, 9.0, 25.0], True]]
+            part = settle.signed(numbers | dict(shells=1, clearance=1.0, history=settle.digest(history), evidence="agreed",
+                                                kernels=dict(one=numbers, two=numbers), points=dict(post=points, bevel=points)))
+            path = self.path.parent / "post.json"
+            path.write_text(json.dumps(doc))
+            settle.kept(path).write_text(json.dumps(dict(format=settle.FORMAT, design="post", parts=dict(post=part))))
+            with self.subTest(wide):
+                self.assertEqual([line.removeprefix("post: ") for line in settle.checked(path)], words)
+
+
+class Points(unittest.TestCase):
+    def body(self, history):
+        return recipe.Body(settle.named(history))
+
+    def test_they_show_every_mistake(self):
+        """A step left out, a dimension off, and the part before the edit, for one small design. Its steps all have points."""
+        doc = DOCS["clevis"]
+        for k, (history, _) in enumerate(settle.forms(doc)):
+            with self.subTest(history["id"]):
+                body, planted = self.body(history), []
+                for what, made in settle.mistakes(doc, k):
+                    try:
+                        planted.append((what, self.body(made)))
+                    except ValueError:
+                        continue
+                found, missed = settle.points(body, planted)
+                self.assertGreater(len(planted), 20 if k == 0 else 4)
+                self.assertEqual(missed, [])
+                self.assertLessEqual({f["name"] for f in history["features"]}, set(found))
+                self.assertGreater(settle.clearance(body, found), 0)
+                for what, other in planted:
+                    self.assertTrue(any(settle.shows(other, point) for some in found.values() for point in some), what)
+
+    def test_what_an_edit_takes_away(self):
+        """The part has nothing there, so the points come from the step that is gone."""
+        doc = DOCS["clevis"]
+        k = next(k for k, edit in enumerate(doc["edits"], 1) if edit.get("remove") == ["oil"])
+        history, before = list(settle.forms(doc))[k][0], design.history(doc)
+        found, missed = settle.points(self.body(history), [("before", self.body(before))])
+        self.assertEqual(missed, [])
+        self.assertTrue(all(inside for _, inside in found["oil"]))
+        self.assertNotIn("oil", [f["name"] for f in history["features"]])
+
+    def test_a_mistake_that_is_too_small(self):
+        body, doc = self.body(design.history(DOCS["clevis"])), copy.deepcopy(DOCS["clevis"])
+        doc["dimensions"]["oil"]["value"] += 1e-5
+        self.assertEqual(settle.points(body, [("a hair", self.body(design.history(doc)))])[1], ["a hair"])
+
+    def test_mistakes_that_are_shared_out(self):
+        """Each share finds points for its own, and together they show what one alone would."""
+        path = ROOT / "designs/shelf-bracket.json"
+        doc, chains = settle.read(path)
+        count = len(settle.mistakes(doc, 0, chains))
+        whole = settle.together([settle.supported(path, 0, first) for first in range(0, count, settle.SHARE)])
+        self.assertGreater(count, settle.SHARE)
+        self.assertEqual(whole["planted"] + len(whole["impossible"]), count)
+        self.assertEqual(whole["missed"], [])
+        body = self.body(design.history(DOCS["shelf-bracket"]))
+        self.assertEqual(settle.clearance(body, whole["points"]), whole["clearance"])
+        self.assertTrue(all(len({(p, inside) for p, inside in some}) == len(some) for some in whole["points"].values()))
+
+    def test_a_mesh_that_is_too_coarse(self):
+        """Then two kernels are compared once more, with finer ones. Both what the judge is told and the distance of the points ask for that."""
+        history = design.history(POST)
+        answer = dict(bbox=dict(min=[0, 0, 0], max=[20, 12, 50]), volume=12000, area=3680, shells=1, clearance=0.02, points=dict(post=[[[1, 1, 1], True]]))
+        asked = []
+
+        def judged(options, folder, name, kind, records, adapter, other=None, fineness=None):
+            if other:
+                asked.append((round(fineness, 9), round(json.loads(records[0][1])["expected"]["clearance"], 9), len(records)))
+            return {name: dict(verdict="match", grade="right" if name == "fine" or fineness <= enough else "close") for name, _ in records}
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
+            trials = lambda: {("a", "b"): [("fine", history, answer), ("coarse", history, answer)]}
+            enough = 0.0008
+            settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, trials(), {})
+            self.assertEqual(asked, [(0.001, 0.02, 2), (0.0007, 0.014, 1)])
+            enough = 0
+            (Path(folder) / "plans").rmdir()
+            with self.assertRaisesRegex(ValueError, "coarse: a and b do not make the same part"):
+                settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, trials(), {})
+            self.assertEqual(asked[2:], [(0.001, 0.02, 2), (0.0007, 0.014, 1), (0.0004, 0.008, 1)])
+
+    def judge(self, says, impossible=(), kernels="ab"):
+        """Kernels of which the first two make the same shape, and what the judge says of the finished part, of the edit by faces, and of the
+        mistakes: a grade for each kernel."""
+        body = dict(volume=1, area=1, bbox=dict(min=[0, 0, 0], max=[1, 1, 1]))
+        names, counts = ["post", "post--taller"], []
+
+        def judged(options, folder, name, kind, records, adapter, other=None, fineness=None):
+            kernel, about = adapter[-1], "pair" if other else "mistakes" if name.startswith("mistakes") else None
+            counts.append((name, len(records)))
+            out = {}
+            for case, _ in records:
+                got = says.get(about or ("faces" if case.endswith("by-faces") else "steps"), "wrong" if about == "mistakes" else "right")
+                got = got if type(got) is str else got[kernels.index(kernel)]
+                # A timeout has no grade.
+                out[case] = dict(verdict=got) | (dict(grade=got, result=body) if got != "timeout" else {})
+            return out
+
+        parts = {name: body | dict(shells=1, clearance=1, points={}, kernels={}) for name in names}
+        with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
+            trials = {("a", "b"): [(name, design.history(POST), part) for name, part in parts.items()]}
+            settle.judge(None, Path(folder), {Path("post.json"): (POST, ())}, {name: name for name in kernels}, {Path("post.json"): dict(parts=parts)}, trials,
+                         {name: impossible for name in names})
+        return [count for name, count in counts if name.startswith("mistakes")]
+
+    def test_every_test_point_counts(self):
+        """Two kernels that agree on the first points and fail one of the others have no answer. Two others that have every point right do not help:
+        their shapes were not compared."""
+        self.judge(dict(steps=("right", "right")))
+        for grades in ("wrong", "wrong"), ("right", "close"), ("timeout", "right"):
+            with self.subTest(grades), self.assertRaisesRegex(ValueError, "post: a and b do not both get it right"):
+                self.judge(dict(steps=grades))
+        for grades in ("wrong", "wrong", "right", "right"), ("right", "wrong", "right", "right"):
+            with self.subTest(grades), self.assertRaisesRegex(ValueError, "post: a and b do not both get it right"):
+                self.judge(dict(steps=grades), kernels="abcd")
+        self.judge(dict(steps=("right", "right", "wrong", "timeout")), kernels="abcd")
+
+    def test_two_forms_that_differ(self):
+        """A kernel that makes another part by faces can be wrong, or the design is. If another kernel is right, it is the kernel."""
+        for grades, settled in (("wrong", "right"), True), (("refused", "refused"), True), (("wrong", "refused"), False), (("close", "wrong"), False):
+            with self.subTest(grades):
+                if settled:
+                    self.judge(dict(faces=grades))
+                else:
+                    with self.assertRaisesRegex(ValueError, "post--taller: no kernel makes this part by faces"):
+                        self.judge(dict(faces=grades))
+
+    def test_a_mistake_that_the_judge_has_not_seen(self):
+        """A timeout does not show that the judge can tell. The next kernel makes the part, unless it is one that cannot be made."""
+        count = sum(len(settle.mistakes(POST, k)) for k in (0, 1))
+        every = {what for k in (0, 1) for what, _ in settle.mistakes(POST, k)}
+        self.assertEqual(self.judge({}), [count])
+        for first in "timeout", "refused", "invalid":
+            self.assertEqual(self.judge(dict(mistakes=(first, "wrong"))), [count, count])
+            self.assertEqual(self.judge(dict(mistakes=(first, "timeout")), every), [count])
+            with self.assertRaisesRegex(ValueError, "no kernel makes, so the judge has not seen them: post--0"):
+                self.judge(dict(mistakes=(first, "timeout")))
+        for grade in "right", "close":
+            for kernels in (grade, "wrong"), ("refused", grade):
+                with self.assertRaisesRegex(ValueError, "the judge takes for the part"):
+                    self.judge(dict(mistakes=kernels))
+        with self.assertRaisesRegex(ValueError, "the judge takes for the part"):
+            self.judge(dict(mistakes=("right", "wrong")), every)
+
+    def test_mistakes_change_the_part(self):
+        for name, doc in DOCS.items():
+            with self.subTest(name):
+                right = design.history(doc)["features"]
+                made = settle.mistakes(doc, 0)
+                self.assertTrue(all(other["features"] != right for _, other in made))
+                named = [what for what, _ in made]
+                self.assertEqual(len(set(named)), len(named))
+                # The limits allow a tenth more or less of nearly every size, or one more or less of a count.
+                self.assertGreater(sum(what.endswith("is off") for what in named), 0.8 * len(doc["dimensions"]))
+
+    def test_copies_of_a_step_that_is_left_out(self):
+        """They go too, and a pattern of several steps keeps the others."""
+        for name, doc in DOCS.items():
+            history = design.history(doc)
+            for feature in history["features"][1:]:
+                rest = settle.without(history, feature["name"])
+                here = {f["name"] for f in rest["features"]}
+                self.assertNotIn(feature["name"], here, name)
+                for one in rest["features"]:
+                    if one.get("of", {}).get("type") == "features":
+                        self.assertLessEqual(set(one["of"]["names"]), here)
+                        self.assertTrue(one["of"]["names"])
+
+
+@unittest.skipUnless(len(TOOLS) == 2, "needs the program and the toy adapter")
+class Settling(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.path = self.folder / "post.json"
+        self.path.write_text(json.dumps(POST))
+
+    def kernel(self, name, spoil="pass"):
+        path = self.folder / name
+        path.write_text(f"#!{sys.executable}\n" + STAND_IN.format(toy=str(TOOLS[1]), name=name, spoil=spoil))
+        path.chmod(0o755)
+        return path
+
+    def run_(self, *words):
+        done = subprocess.run([sys.executable, "-B", ROOT / "tools/settle.py", self.path, *words], capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+
+    def settled(self, *kernels):
+        return self.run_("--write", "--check", "--cli", TOOLS[0], "--work", self.folder, *(word for path in kernels for word in ("--adapter", path)))
+
+    def test_two_kernels_that_agree(self):
+        status, text = self.settled(self.kernel("one"), self.kernel("two"))
+        self.assertEqual(status, 0, text)
+        self.assertIn("the answers of 1 designs are settled", text)
+        answers = json.loads(settle.kept(self.path).read_bytes())["parts"]
+        self.assertEqual([*answers], ["post", "post--taller"])
+        self.assertTrue(math.isclose(answers["post"]["volume"], 20 * 12 * 50))
+        self.assertTrue(math.isclose(answers["post--taller"]["volume"], 20 * 12 * 56))
+        self.assertEqual({kernel.split()[0] for kernel in answers["post"]["kernels"]}, {"one", "two"})
+        # The toy cannot edit by faces, but it was asked to. The answer says nothing about that.
+        self.assertEqual([*answers["post--taller"]["by_faces"]], ["history"])
+        # And the cases that come of it.
+        status, text = self.run_("--cases", self.folder / "cases")
+        self.assertEqual((status, text), (0, "3 cases written\n"))
+        done = subprocess.run([TOOLS[0], "run", "--suite", self.folder / "cases", "--adapter", TOOLS[1], "--split", "all", "--output", self.folder / "out"])
+        self.assertEqual(done.returncode, 0)
+        rows = json.loads((self.folder / "out/ledger.json").read_bytes())["rows"]
+        self.assertEqual({row["id"]: row.get("grade") or row["verdict"] for row in rows},
+                         {"post": "right", "post--taller": "right", "post--taller--by-faces": "unsupported-feature"})
+
+    def test_only_what_is_new_is_settled(self):
+        """The old answers stay, unless their points do not tell them from a new part."""
+        first = self.kernel("one"), self.kernel("two")
+        self.assertEqual(self.settled(*first)[0], 0)
+        before = settle.kept(self.path).read_text()
+        status, text = self.settled(self.kernel("three"), self.kernel("four"))
+        self.assertEqual((status, text, settle.kept(self.path).read_text()), (0, "the answers of 1 designs are settled\n", before))
+        # One edit that every point shows on the part before it, and one that only a point next to the end can show.
+        for name, change, again in [("wider", "wide + 9", ["post--wider"]), ("bit", "tall + 0.01", ["post", "post--bit"])]:
+            old = json.loads(settle.kept(self.path).read_bytes())["parts"]
+            doc = json.loads(self.path.read_text())
+            doc["edits"].append(dict(id=name, change={change.split()[0]: change}))
+            self.path.write_text(json.dumps(doc))
+            status, text = self.settled(self.kernel(f"three{name}"), self.kernel(f"four{name}"))
+            self.assertEqual(status, 0, text)
+            new = json.loads(settle.kept(self.path).read_bytes())["parts"]
+            self.assertEqual([part for part in new if new[part] != old.get(part)], again)
+            self.assertEqual({kernel.split()[0] for part in again for kernel in new[part]["kernels"]}, {f"three{name}", f"four{name}"})
+
+    def test_no_agreement(self):
+        one = self.kernel("one")
+        for others, words in [
+                ([], "two kernels that share no code"), ([one], "two kernels that share no code"),
+                ([self.kernel("off", "body['volume'] *= 1 + 1e-5")], "no two kernels make the same part"),
+                ([self.kernel("shut", "got = dict(protocol='lupabench/1', status='refused', reason='no')")], "no two kernels make the same part"),
+                # The right numbers, and another shape.
+                ([self.kernel("bent", "body.get('mesh', dict(positions=[0]))['positions'][0] -= 3")], "do not make the same part")]:
+            with self.subTest(words):
+                status, text = self.settled(one, *others)
+                self.assertEqual(status, 1, text)
+                self.assertIn(words, text)
+                self.assertFalse(settle.kept(self.path).exists())
+
+    def test_a_dimension_that_changes_nothing(self):
+        """The bore goes on in the air above, so no part shows how far."""
+        bore = dict(id="bore", type="extrude", operation="cut", needs=["post"]) | {"from": -1, "to": "tall + far"}
+        bore["sketch"] = POST["steps"][0]["sketch"] | dict(regions=[dict(outer=dict(circle=dict(center=["wide / 2", 6], diameter=4)))])
+        far = dict(far=dict(value=3, min=1, max=9))
+        self.path.write_text(json.dumps(POST | dict(dimensions=POST["dimensions"] | far, steps=[*POST["steps"], bore])))
+        status, text = self.settled(self.kernel("one"), self.kernel("two"))
+        self.assertEqual(status, 1, text)
+        self.assertIn("no test point shows that it is another part if far is off", text)
+
+    def test_two_kernels_with_the_same_mistake(self):
+        """They agree, and the points of the recipe checker do not."""
+        spoil = "p = body.get('mesh', {'positions': []})['positions']; p[2::3] = [z * 1.1 for z in p[2::3]]; body['volume'] *= 1.1; body['bbox']['max'][2] *= 1.1; " \
+                "body['area'] += 2 * (20 + 12) * 0.1 * body['bbox']['max'][2] / 1.1"
+        status, text = self.settled(self.kernel("one", spoil), self.kernel("two", spoil))
+        self.assertEqual(status, 1, text)
+        self.assertFalse(settle.kept(self.path).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

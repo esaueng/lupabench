@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "welding-neck-flange",
+ "edits": [
+  "wider-bore",
+  "bigger-bolts",
+  "no-seal"
+ ],
+ "refuse": {
+  "edit": "wider-bore",
+  "set": {
+   "radius": "2 * rim"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    61,
+    25,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 12,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "thicker-plate",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "plate": "plate + 3"
+  },
+  "keeps": "foot"
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "clevis",
+ "edits": [
+  "bigger-pin",
+  "deeper-rod",
+  "softer"
+ ],
+ "refuse": {
+  "edit": "softer",
+  "set": {
+   "radius": "1.1 * gap"
+  },
+  "request": "N3",
+  "room": "gap",
+  "why": "No face beside its edge is wide enough"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    0,
+    15,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    0,
+    -1
+   ]
+  },
+  "size": 12,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "longer-reach",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "reach": "reach + 4"
+  },
+  "keeps": "rims"
+ }
+}

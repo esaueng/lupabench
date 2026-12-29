@@ -1,0 +1,119 @@
+{
+ "entities": {
+  "F0": {
+   "profiles": {
+    "P": {
+     "loops": [
+      {
+       "is_outer": true,
+       "profile_curves": [
+        {
+         "end_point": {
+          "x": 0.01,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.01,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.01,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.0,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.01,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        },
+        {
+         "end_point": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+         },
+         "start_point": {
+          "x": 0.0,
+          "y": 0.02,
+          "z": 0.0
+         },
+         "type": "Line3D"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "transform": {
+    "origin": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 0.0
+    },
+    "x_axis": {
+     "x": 1,
+     "y": 0,
+     "z": 0
+    },
+    "y_axis": {
+     "x": 0,
+     "y": 1,
+     "z": 0
+    },
+    "z_axis": {
+     "x": 0,
+     "y": 0,
+     "z": 1
+    }
+   },
+   "type": "Sketch"
+  },
+  "F1": {
+   "type": "RevolveFeature"
+  }
+ },
+ "properties": {
+  "bounding_box": {
+   "max_point": {
+    "x": 0.01,
+    "y": 0.02,
+    "z": 0.03
+   },
+   "min_point": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+   }
+  }
+ },
+ "sequence": [
+  {
+   "entity": "F0",
+   "type": "Sketch"
+  },
+  {
+   "entity": "F1",
+   "type": "RevolveFeature"
+  }
+ ]
+}

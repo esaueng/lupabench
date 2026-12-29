@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests (unit, and the synthetic fixtures through the toy adapter against their baseline)
+        run: cargo test
+      - name: Offline qualification suites and advisory isolation
+        run: |
+          cargo build --locked --bins
+          python3 -B tests/suites.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/campaigns.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/mistakes.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/right_work.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/repeat.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/refusals.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/jobs.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/kernels.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/changes.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/quick.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/larger.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/compare.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/design.py
+          python3 -B tests/settle.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/trial.py target/debug/lupabench target/debug/lupabench-toy-adapter
+
+  # Is a compiled part the one its design describes, and is what says so right wherever a formula knows?
+  recipe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Test the recipe checker
+        run: |
+          python3 -B tests/steps.py
+          python3 -B tests/recipe.py
+      - name: The examples, before and after each edit
+        run: python3 -B tools/recipe.py fixtures/designs/*.json
+      - name: Do the answers of the designs still belong to them?
+        run: python3 -B tools/settle.py designs/*.json --check
+      - name: Do the plans of their jobs?
+        run: python3 -B tools/design_jobs.py designs/*.json --check
+      - name: Every point that a formula has decided
+        shell: bash
+        run: |
+          source tools/pools.sh
+          mkdir -p cache
+          for suite in precision boundary features refusals richer larger synthetic; do prepare; done
+          python3 -B tools/recipe.py --cases cache/{precision,boundary,features,refusals,richer,larger}
+          python3 -B tools/recipe.py --cases cache/synthetic --every 10
+
+  # What runs a kernel in Node and in a browser, with the toy kernel. The runner has all of them.
+  webassembly:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the toy adapter both ways
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-wasip1
+          cargo +stable build --locked --release --bins
+          cargo +stable build --locked --release --target wasm32-wasip1 --bin lupabench-toy-adapter
+      - name: Test it in Node, Chrome and Firefox
+        run: |
+          node --version && google-chrome --version && firefox --version
+          python3 -B tests/webassembly.py target/release/lupabench target/release/lupabench-toy-adapter \
+            target/wasm32-wasip1/release/lupabench-toy-adapter.wasm
+
+  # The Rust adapters of this repository, each built with the release that kernels.toml names.
+  # The one of Open CASCADE is tested in `reference`, with the release that Ubuntu has.
+  adapters:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the adapter of springrep
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --bins
+          python3 -B tools/kernel.py build springrep
+      - name: Test it
+        run: |
+          adapter=$(python3 -B tools/kernel.py adapter springrep)
+          python3 -B tests/adapters.py target/release/lupabench "$adapter"
+          python3 -B tests/design.py "$adapter"
+      # In its checkout, because that chooses the toolchain.
+      - name: Format and clippy
+        working-directory: .lupabench/springrep
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --manifest-path target/adapter/Cargo.toml --check
+          cargo clippy --release --manifest-path target/adapter/Cargo.toml --target-dir target -- -D warnings
+          cargo clippy --release --manifest-path target/adapter/Cargo.toml --target-dir target --no-default-features -- -D warnings
+
+  reference:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install reference reader headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libocct-data-exchange-dev nlohmann-json3-dev libtbb-dev time
+      - name: Independent construction and STEP reference tests
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --bins
+          sh tools/occt/build.sh /usr target/occt-reference --probes
+          python3 -B tests/suites.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-reference
+          python3 -B tests/campaigns.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
+          python3 -B tests/mistakes.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
+          python3 -B tests/right_work.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
+          python3 -B tests/refusals.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
+          python3 -B tests/larger.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
+          python3 -B tests/jobs.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
+          python3 -B tests/adapters.py target/release/lupabench target/occt-probes target/occt-kernel
+          python3 -B tests/design.py target/occt-probes target/occt-kernel
+      - name: The later pools and the impossible requests are reproducible
+        run: |
+          for pool in features refusals richer; do python3 -B tools/$pool.py --output target/pools/$pool; done
+          (cd target/pools && sha256sum --check ../../baselines/generated-v2.sha256 ../../baselines/generated-v3.sha256)
+
+  # Does the judge catch wrong work (mistakes, job_mistakes) and accept right work (right_work)?
+  judge:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [mistakes, right_work]
+        sets: [boundary edits, features corners, richer shapes, larger synthetic-formula, precision synthetic pairs reference-only]
+        # The same mistakes in edits of a live part.
+        include: [{test: job_mistakes, sets: jobs}]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build independent executables
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libocct-data-exchange-dev nlohmann-json3-dev libtbb-dev
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --bins
+          sh tools/occt/build.sh /usr target/occt-reference --probes
+      - name: Test the judge on 20 parts of each kind
+        # With this shell the step fails when the command before the pipe does.
+        shell: bash
+        run: |
+          python3 -B tools/${{ matrix.test }}.py run --cli target/release/lupabench \
+            --adapter target/occt-probes --parts 20 --sets ${{ matrix.sets }} \
+            --output target/judged | tee -a "$GITHUB_STEP_SUMMARY"

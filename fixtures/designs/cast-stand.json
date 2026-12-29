@@ -1,0 +1,52 @@
+{"format": "lupabench.design/1", "id": "cast-stand", "family": "stand",
+ "purpose": "Holds a shaft housing above a table. It is cast, so the walls of its tower lean. A pin beside the tower ends level with it.",
+ "covers": ["C1", "E5", "F1"],
+ "dimensions": {
+   "plate":  {"value": 10, "min": 5,  "max": 20},
+   "wide":   {"value": 50, "min": 30, "max": 100},
+   "deep":   {"value": 40, "min": 25, "max": 80},
+   "tall":   {"value": 45, "min": 15, "max": 100},
+   "lean":   {"value": 3,  "min": 0.5, "max": 10},
+   "cap":    {"value": 4,  "min": 1,  "max": 8},
+   "slope":  {"value": 30, "min": 15, "max": 60},
+   "pin":    {"value": 12, "min": 5,  "max": 20},
+   "beside": {"value": 45, "min": 25, "max": 80}},
+ "limits": [
+   "2 * tall * sin(lean) / cos(lean) + 2 * cap + 5 <= deep",
+   "cap * 3 <= tall",
+   "wide / 2 + pin / 2 + 5 <= beside",
+   "slope + lean <= 70"],
+ "steps": [
+   {"id": "table", "type": "extrude", "operation": "new", "from": 0, "to": "plate",
+    "sketch": {
+      "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]},
+      "regions": [{"outer": {"rectangle": {
+        "from": ["-wide / 2 - 10", "-deep / 2 - 10"], "to": ["beside + pin / 2 + 10", "deep / 2 + 10"]}}}]}},
+   {"id": "tower", "type": "extrude", "operation": "join", "needs": ["table"], "covers": ["C1"], "from": 0, "to": "tall",
+    "sketch": {
+      "frame": {"origin": [0, 0, "plate"], "x": [1, 0, 0], "y": [0, 1, 0]},
+      "regions": [{"outer": {"rectangle": {"from": ["-wide / 2", "-deep / 2"], "to": ["wide / 2", "deep / 2"]}}}]}},
+   {"id": "leaning", "type": "draft", "needs": ["tower"], "covers": ["E5"], "angle": "lean",
+    "plane": {"point": [0, 0, "plate"], "normal": [0, 0, 1]},
+    "faces": [
+      {"type": "through", "point": ["wide / 2", 0, "plate + tall / 2"]},
+      {"type": "through", "point": ["-wide / 2", 0, "plate + tall / 2"]},
+      {"type": "through", "point": [0, "deep / 2", "plate + tall / 2"]},
+      {"type": "through", "point": [0, "-deep / 2", "plate + tall / 2"]}]},
+   {"id": "cap", "type": "unequal_chamfer", "needs": ["tower", "leaning"], "covers": ["F1"], "distance": "cap", "angle": "slope",
+    "faces": [{"type": "extreme", "direction": [0, 0, 1]}],
+    "edges": [{"type": "face", "direction": [0, 0, 1]}]},
+   {"id": "pin", "type": "extrude_to_face", "operation": "join", "needs": ["table", "tower"], "covers": ["C1"], "from": 0,
+    "face": {"type": "extreme", "direction": [0, 0, 1]},
+    "sketch": {
+      "frame": {"origin": ["beside", 0, "plate"], "x": [1, 0, 0], "y": [0, 1, 0]},
+      "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "pin"}}}]}}],
+ "edits": [
+   {"id": "taller", "covers": ["I5"], "change": {"tall": "tall + 20"}},
+   {"id": "more-lean", "covers": ["I4"], "change": {"lean": 5}},
+   {"id": "wider-cap", "covers": ["I6"], "change": {"cap": "cap + 2"}},
+   {"id": "no-cap", "covers": ["I7"], "remove": ["cap"]},
+   {"id": "no-pin", "covers": ["I8"], "remove": ["pin"],
+    "direct": [{"type": "delete_faces", "faces": [
+        {"type": "through", "point": ["beside + pin / 2", 0, "plate + tall / 2"]},
+        {"type": "through", "point": ["beside", 0, "plate + tall"]}]}]}]}

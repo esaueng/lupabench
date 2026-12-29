@@ -1,0 +1,81 @@
+{"format": "lupabench.design/1", "id": "coolant-pipe", "family": "pipe",
+ "purpose": "Carries coolant from a pump around a corner to an engine. Its foot is screwed to the pump.",
+ "covers": ["B5", "C1", "D1"],
+ "dimensions": {
+   "foot":  {"value": 40, "min": 28, "max": 60},
+   "plate": {"value": 6,  "min": 4,  "max": 12},
+   "screw": {"value": 5.5, "min": 3, "max": 8},
+   "pipe":  {"value": 14, "min": 8,  "max": 25},
+   "bore":  {"value": 10, "min": 5,  "max": 20},
+   "rise":  {"value": 60, "min": 40, "max": 150},
+   "run":   {"value": 90, "min": 60, "max": 300},
+   "side":  {"value": 45, "min": 30, "max": 150},
+   "bend":  {"value": 25, "min": 10, "max": 60}},
+ "limits": [
+   "bore + 2 <= pipe",
+   "pipe / 2 + 1 <= bend",
+   "plate + bend + 5 <= rise",
+   "2 * bend + 1 <= run",
+   "bend + 1 <= side",
+   "pipe / 2 + screw / 2 + 2 <= sqrt(2) * (foot / 2 - 6)"],
+ "steps": [
+   {"id": "foot", "type": "extrude", "operation": "new", "from": 0, "to": "plate",
+    "sketch": {
+      "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]},
+      "regions": [{"outer": {"rectangle": {"from": ["-foot / 2", "-foot / 2"], "to": ["foot / 2", "foot / 2"]}}}]}},
+   {"id": "pipe", "type": "sweep", "operation": "join", "needs": ["foot"], "covers": ["B5", "C1"],
+    "route": [
+      {"at": [0, 0, 0]},
+      {"at": [0, 0, "rise"], "bend": "bend"},
+      {"at": ["run", 0, "rise"], "bend": "bend"},
+      {"at": ["run", "side", "rise"]}],
+    "sketch": {
+      "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]},
+      "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "pipe"}}}]}},
+   {"id": "bore", "type": "sweep", "operation": "cut", "needs": ["foot", "pipe"], "covers": ["B5"],
+    "route": [
+      {"at": [0, 0, -1]},
+      {"at": [0, 0, "rise"], "bend": "bend"},
+      {"at": ["run", 0, "rise"], "bend": "bend"},
+      {"at": ["run", "side + 1", "rise"]}],
+    "sketch": {
+      "frame": {"origin": [0, 0, -1], "x": [1, 0, 0], "y": [0, 1, 0]},
+      "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "bore"}}}]}},
+   {"id": "screws", "type": "extrude", "operation": "cut", "needs": ["foot"], "covers": ["D1"], "from": -1, "to": "plate + 1",
+    "sketch": {
+      "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]},
+      "regions": [
+        {"outer": {"circle": {"center": ["foot / 2 - 6", "foot / 2 - 6"], "diameter": "screw"}}},
+        {"outer": {"circle": {"center": ["6 - foot / 2", "foot / 2 - 6"], "diameter": "screw"}}},
+        {"outer": {"circle": {"center": ["6 - foot / 2", "6 - foot / 2"], "diameter": "screw"}}},
+        {"outer": {"circle": {"center": ["foot / 2 - 6", "6 - foot / 2"], "diameter": "screw"}}}]}}],
+ "edits": [
+   {"id": "longer", "covers": ["I4"], "change": {"run": "run + 40", "side": "side * 2"}},
+   {"id": "tighter", "covers": ["I6"], "change": {"bend": "pipe"}},
+   {"id": "wider", "change": {"pipe": "pipe + 4", "bore": "bore + 4", "foot": "foot + 6"}},
+   {"id": "no-screws", "covers": ["I8"], "remove": ["screws"],
+    "direct": [{"type": "delete_faces", "faces": [
+        {"type": "through", "point": ["foot / 2 - 6 + screw / 2", "foot / 2 - 6", "plate / 2"]},
+        {"type": "through", "point": ["6 - foot / 2 + screw / 2", "foot / 2 - 6", "plate / 2"]},
+        {"type": "through", "point": ["6 - foot / 2 + screw / 2", "6 - foot / 2", "plate / 2"]},
+        {"type": "through", "point": ["foot / 2 - 6 + screw / 2", "6 - foot / 2", "plate / 2"]}]}]},
+   {"id": "sharp-corners", "remove": ["pipe", "bore"],
+    "add": [
+      {"after": "foot", "id": "pipe", "type": "sweep", "operation": "join", "needs": ["foot"],
+       "route": [
+         {"at": [0, 0, 0]},
+         {"at": [0, 0, "rise"]},
+         {"at": ["run", 0, "rise"]},
+         {"at": ["run", "side", "rise"]}],
+       "sketch": {
+         "frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]},
+         "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "pipe"}}}]}},
+      {"after": "pipe", "id": "bore", "type": "sweep", "operation": "cut", "needs": ["foot", "pipe"],
+       "route": [
+         {"at": [0, 0, -1]},
+         {"at": [0, 0, "rise"]},
+         {"at": ["run", 0, "rise"]},
+         {"at": ["run", "side + 1", "rise"]}],
+       "sketch": {
+         "frame": {"origin": [0, 0, -1], "x": [1, 0, 0], "y": [0, 1, 0]},
+         "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "bore"}}}]}}]}]}

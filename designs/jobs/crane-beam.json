@@ -1,0 +1,51 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "crane-beam",
+ "edits": [
+  "bigger-clips",
+  "thicker-end",
+  "rounder-ends"
+ ],
+ "refuse": {
+  "edit": "rounder-ends",
+  "set": {
+   "radius": "1.1 * (wide + 2 * over)"
+  },
+  "request": "N3",
+  "room": "wide + 2 * over",
+  "why": "No face beside its edge is wide enough"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    0,
+    0,
+    180
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    1,
+    0
+   ]
+  },
+  "size": 20,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "higher",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "high": "high + 20"
+  },
+  "keeps": "root"
+ }
+}

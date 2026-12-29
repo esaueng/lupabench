@@ -1,0 +1,10 @@
+lupabench
+Copyright 2026 Esau Engineering
+
+This product is distributed under the Apache License, Version 2.0
+(see LICENSE).
+
+No third-party dataset content is included in this repository. Corpora
+such as DeepCAD and ABC are downloaded at run time into a cache outside
+version control; their own licences govern that data. See
+docs/design.md, "Corpora and their licences".

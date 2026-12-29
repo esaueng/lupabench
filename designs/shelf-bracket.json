@@ -1,0 +1,98 @@
+{"format": "lupabench.design/1", "id": "shelf-bracket", "family": "folded-bracket",
+ "purpose": "Carries the end of a shelf. Two screws hold the tall side on the wall, and the slot in the short side leaves room to adjust the shelf.",
+ "covers": ["A3", "B1", "D1", "D7", "F1", "G1"],
+ "dimensions": {
+   "width":  {"value": 40, "min": 25, "max": 80},
+   "tall":   {"value": 74, "min": 40, "max": 150},
+   "long":   {"value": 45, "min": 25, "max": 100},
+   "sheet":  {"value": 2, "min": 0.8, "max": 4},
+   "bend":   {"value": 3, "min": 1, "max": 6},
+   "hole":   {"value": 5.5, "min": 3, "max": 9},
+   "pitch":  {"value": 36, "min": 15, "max": 90},
+   "low":    {"value": 22, "min": 14, "max": 50},
+   "slot":   {"value": 6, "min": 3, "max": 10},
+   "travel": {"value": 14, "min": 5, "max": 40},
+   "corner": {"value": 8, "min": 2, "max": 15}},
+ "limits": [
+   "low + pitch + hole / 2 + 4 <= tall",
+   "low - hole / 2 >= sheet + bend + 2",
+   "sheet + bend + travel + slot + 8 <= long",
+   "2 * corner + 4 <= width",
+   "corner + 3 <= tall - low - pitch",
+   "slot + 8 <= width",
+   "hole + 8 <= width",
+   "hole + 3 <= pitch",
+   "corner <= long / 3"],
+ "steps": [
+   {"id": "sheet", "type": "extrude", "operation": "new", "covers": ["A3", "B1"], "from": "-width / 2", "to": "width / 2",
+    "sketch": {"frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 0, 1]},
+     "regions": [
+      {"outer": {"path": [
+         {"to": ["long", 0]},
+         {"to": ["long", "sheet"]},
+         {"to": ["sheet + bend", "sheet"]},
+         {"to": ["sheet", "sheet + bend"], "center": ["sheet + bend", "sheet + bend"], "turn": "right"},
+         {"to": ["sheet", "tall"]},
+         {"to": [0, "tall"]},
+         {"to": [0, "sheet + bend"]},
+         {"to": ["sheet + bend", 0], "center": ["sheet + bend", "sheet + bend"], "turn": "left"}]}}]}},
+   {"id": "screw", "type": "extrude", "operation": "cut", "needs": ["sheet"], "covers": ["D1"], "from": -1, "to": "sheet + 1",
+    "sketch": {"frame": {"origin": [0, 0, "low"], "x": [0, 1, 0], "y": [0, 0, 1]},
+     "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "hole"}}}]}},
+   {"id": "screws", "type": "linear_pattern", "covers": ["G1"], "of": ["screw"], "along": [{"step": [0, 0, "pitch"], "count": 2}]},
+   {"id": "slot", "type": "extrude", "operation": "cut", "needs": ["sheet"], "covers": ["D7"], "from": -1, "to": "sheet + 1",
+    "sketch": {"frame": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0]},
+     "regions": [
+      {"outer": {"path": [
+         {"to": ["((long + sheet + bend) / 2) + travel / 2", "-slot / 2"]},
+         {"to": ["((long + sheet + bend) / 2) + travel / 2", "slot / 2"], "center": ["((long + sheet + bend) / 2) + travel / 2", 0],
+          "turn": "left"},
+         {"to": ["((long + sheet + bend) / 2) - travel / 2", "slot / 2"]},
+         {"to": ["((long + sheet + bend) / 2) - travel / 2", "-slot / 2"], "center": ["((long + sheet + bend) / 2) - travel / 2", 0],
+          "turn": "left"}]}}]}},
+   {"id": "corners", "type": "fillet", "needs": ["sheet"], "covers": ["F1"], "radius": "corner",
+    "edges": [
+     {"type": "through", "point": ["long", "-width / 2", "sheet / 2"]},
+     {"type": "through", "point": ["long", "width / 2", "sheet / 2"]},
+     {"type": "through", "point": ["sheet / 2", "-width / 2", "tall"]},
+     {"type": "through", "point": ["sheet / 2", "width / 2", "tall"]}]}],
+ "edits": [
+   {"id": "bigger-screws", "covers": ["I4"], "change": {"hole": "hole + 1"},
+    "direct": [
+     {"type": "resize_hole",
+      "faces": [
+       {"type": "through", "point": ["sheet / 2", "hole / 2", "low"]},
+       {"type": "through", "point": ["sheet / 2", "hole / 2", "low + pitch"]}],
+      "diameter": "hole"}]},
+   {"id": "taller", "covers": ["I2"], "change": {"tall": "tall + 10"},
+    "direct": [{"type": "move_faces", "faces": [{"type": "through", "point": ["sheet / 2", 0, "tall"]}], "to": ["sheet / 2", 0, "tall"]}]},
+   {"id": "rounder", "covers": ["I6"], "change": {"corner": "corner + 3"},
+    "direct": [
+     {"type": "resize_fillet",
+      "faces": [
+       {"type": "through", "point": ["long - corner * (1 - sqrt(0.5))", "width / 2 - corner * (1 - sqrt(0.5))", "sheet / 2"]},
+       {"type": "through", "point": ["long - corner * (1 - sqrt(0.5))", "corner * (1 - sqrt(0.5)) - width / 2", "sheet / 2"]},
+       {"type": "through", "point": ["sheet / 2", "width / 2 - corner * (1 - sqrt(0.5))", "tall - corner * (1 - sqrt(0.5))"]},
+       {"type": "through", "point": ["sheet / 2", "corner * (1 - sqrt(0.5)) - width / 2", "tall - corner * (1 - sqrt(0.5))"]}],
+      "radius": "corner"}]},
+   {"id": "square", "covers": ["I7"], "remove": ["corners"],
+    "direct": [
+     {"type": "delete_faces",
+      "faces": [
+       {"type": "through", "point": ["long - corner * (1 - sqrt(0.5))", "width / 2 - corner * (1 - sqrt(0.5))", "sheet / 2"]},
+       {"type": "through", "point": ["long - corner * (1 - sqrt(0.5))", "corner * (1 - sqrt(0.5)) - width / 2", "sheet / 2"]},
+       {"type": "through", "point": ["sheet / 2", "width / 2 - corner * (1 - sqrt(0.5))", "tall - corner * (1 - sqrt(0.5))"]},
+       {"type": "through", "point": ["sheet / 2", "corner * (1 - sqrt(0.5)) - width / 2", "tall - corner * (1 - sqrt(0.5))"]}]}]},
+   {"id": "no-slot", "covers": ["I8"], "remove": ["slot"],
+    "direct": [
+     {"type": "delete_faces",
+      "faces": [
+       {"type": "through", "point": ["(long + sheet + bend) / 2", "slot / 2", "sheet / 2"]},
+       {"type": "through", "point": ["(long + sheet + bend) / 2", "-slot / 2", "sheet / 2"]},
+       {"type": "through", "point": ["(long + sheet + bend) / 2 + travel / 2 + slot / 2", 0, "sheet / 2"]},
+       {"type": "through", "point": ["(long + sheet + bend) / 2 - travel / 2 - slot / 2", 0, "sheet / 2"]}]}]},
+   {"id": "third-screw", "covers": ["I14"],
+    "add": [
+     {"after": "slot", "id": "extra", "type": "extrude", "operation": "cut", "needs": ["sheet"], "from": -1, "to": "sheet + 1",
+      "sketch": {"frame": {"origin": [0, 0, "low + pitch / 2"], "x": [0, 1, 0], "y": [0, 0, 1]},
+       "regions": [{"outer": {"circle": {"center": [0, 0], "diameter": "hole"}}}]}}]}]}

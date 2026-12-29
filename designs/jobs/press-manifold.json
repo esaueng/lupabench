@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "press-manifold",
+ "edits": [
+  "bigger-mounts",
+  "thinner-skin",
+  "no-sensor"
+ ],
+ "refuse": {
+  "edit": "bigger-mounts",
+  "set": {
+   "radius": "2 * length"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    0,
+    20,
+    90
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    1,
+    0
+   ]
+  },
+  "size": 20,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "wider",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "width": "width + 6"
+  },
+  "keeps": "corners"
+ }
+}

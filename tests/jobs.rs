@@ -1,0 +1,464 @@
+//! Whole jobs with the toy adapter: a right one, and every bad habit that a kernel can have
+//! in one.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use lupabench::case::Config;
+use lupabench::corpus::CaseFile;
+use lupabench::judge::{Grade, Tolerances, Verdict};
+use lupabench::ledger::{Ended, Ledger, Row, RunInfo};
+use lupabench::protocol::{Adapter, Failure, PROTOCOL, Request, Response};
+use lupabench::suite::{Suite, digest, evaluate};
+use serde_json::{Value, json};
+
+const TOY: &str = env!("CARGO_BIN_EXE_lupabench-toy-adapter");
+
+/// What is known of a block of 20 x 14 mm and this height.
+fn answer(high: f64) -> Value {
+    json!({
+        "volume": 280.0 * high,
+        "area": 68.0f64.mul_add(high, 560.0),
+        "bbox": {"min": [-10, -7, 0], "max": [10, 7, high]},
+        "witnesses": [[[0, 0, high - 0.4], true], [[0, 0, high + 0.4], false]],
+        "clearance": 0.4,
+        "shells": 1,
+    })
+}
+
+fn block(id: &str) -> Value {
+    let corners = [[-10, -7], [10, -7], [10, 7], [-10, 7]];
+    let sides: Vec<Value> = (0..4)
+        .map(|i| json!({"type": "line", "start": corners[i], "end": corners[(i + 1) % 4]}))
+        .collect();
+    let frame = json!({"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]});
+    json!({"format": "lupabench.history/1", "id": id, "features": [
+        {"type": "extrude", "name": "block", "operation": "new", "from": 0, "to": 10,
+         "profiles": [{"frame": frame, "profile": {"outer": {"segments": sides}, "holes": []}}]}
+    ]})
+}
+
+fn up(name: &str, by: f64) -> Value {
+    json!([{"type": "move_faces", "name": name, "by": [0, 0, by],
+            "faces": [{"type": "extreme", "direction": [0, 0, 1]}]}])
+}
+
+fn edit(name: &str, by: f64, high: f64) -> Value {
+    json!({"type": "edit", "name": name, "features": up("move", by), "expected": answer(high)})
+}
+
+fn cancel(name: &str) -> Value {
+    json!({"type": "cancel", "name": "stop", "features": up(name, 5.0), "after_ms": 100,
+           "expected": answer(18.0)})
+}
+
+/// Two edits, something impossible, something slow, and what is saved in between.
+fn job(id: &str) -> Value {
+    json!({
+        "format": "lupabench.job/1",
+        "id": id,
+        "start": {"history": block(id), "expected": answer(10.0)},
+        "steps": [
+            {"type": "save"},
+            {"type": "reopen"},
+            edit("raise", 3.0, 13.0),
+            {"type": "refuse", "name": "vanish", "features": up("move", -40.0), "request": "N4"},
+            edit("lower", -1.0, 12.0),
+            cancel("slow"),
+            edit("more", 2.0, 14.0),
+            {"type": "save"},
+        ],
+    })
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jobs");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+/// Run a job with an adapter that has a habit.
+fn run_as(id: &str, job: &Value, habit: &str) -> Row {
+    run_for(id, job, habit, Duration::from_secs(20))
+}
+
+fn run_for(id: &str, job: &Value, habit: &str, timeout: Duration) -> Row {
+    let path = folder(&format!("{id}.json"));
+    std::fs::write(&path, job.to_string()).unwrap();
+    let toy = |habit: &str| {
+        let habit = format!("LUPABENCH_TOY_JOB={habit}");
+        Adapter::new(vec!["env".to_owned(), habit, TOY.to_owned()])
+    };
+    let config = Config {
+        adapter: toy(habit),
+        reference_adapter: Some(toy("")),
+        abc: None,
+        tolerances: Tolerances::default(),
+        timeout,
+    };
+    let id = id.to_owned();
+    evaluate(&CaseFile { id, path }, Suite::Job, &config).row
+}
+
+fn run(id: &str, habit: &str) -> Row {
+    run_as(id, &job(id), habit)
+}
+
+/// The kind and verdict of every step.
+fn steps(row: &Row) -> Vec<(&str, Verdict)> {
+    let steps = row.steps.iter();
+    steps.map(|s| (s.step.as_str(), s.verdict)).collect()
+}
+
+#[test]
+fn a_right_job_is_right_after_every_step() {
+    let row = run("right", "");
+    let kinds = [
+        "start", "save", "reopen", "edit", "refuse", "edit", "cancel", "edit", "save",
+    ];
+    let all: Vec<_> = kinds.iter().map(|&kind| (kind, Verdict::Match)).collect();
+    assert_eq!(steps(&row), all, "{row:?}");
+    assert_eq!(
+        (row.verdict, row.grade),
+        (Verdict::Match, Some(Grade::Right))
+    );
+    assert_eq!(row.features, 6);
+    let stopped = &row.steps[6];
+    assert_eq!(stopped.ended, Some(Ended::Kernel));
+    // The edit itself takes three seconds.
+    assert!(stopped.ms < 1000.0, "{stopped:?}");
+    let report = Ledger::new(RunInfo::default(), vec![row]).markdown();
+    for line in [
+        "**Jobs right after every step: 100.0%**",
+        "1 of 1 jobs are right after every step.",
+        "| edit | 3 | 0 |",
+        "| The kernel stopped and kept its part | 1 |",
+    ] {
+        assert!(report.contains(line), "{line}: {report}");
+    }
+}
+
+#[test]
+fn a_kernel_that_does_not_stop_gets_a_saved_copy() {
+    for habit in ["deaf", "stubborn"] {
+        let row = run(habit, habit);
+        assert_eq!(row.verdict, Verdict::Match, "{habit}: {row:?}");
+        assert_eq!(row.steps[6].ended, Some(Ended::Restart), "{habit}");
+        assert_eq!(row.steps.len(), 9);
+        // One that says it hears a cancel is given time to do so.
+        assert_eq!(row.steps[6].ms > 1900.0, habit == "stubborn", "{row:?}");
+    }
+}
+
+#[test]
+fn an_edit_that_is_finished_first_is_judged_and_taken_back() {
+    let mut fast = job("fast");
+    fast["steps"][5] = cancel("quick");
+    fast["steps"][5]["expected"] = answer(17.0);
+    let row = run_as("fast", &fast, "");
+    assert_eq!(row.verdict, Verdict::Match, "{row:?}");
+    assert_eq!(row.steps[6].ended, Some(Ended::Finished));
+    // With another answer the finished edit is wrong.
+    fast["steps"][5]["expected"] = answer(18.0);
+    let row = run_as("fast", &fast, "");
+    assert_eq!(row.verdict, Verdict::Mismatch);
+    assert!(row.cause.unwrap().starts_with("step 6 cancel, "));
+    assert_eq!(row.steps.len(), 7);
+}
+
+#[test]
+fn every_bad_habit_ends_the_job_at_its_step() {
+    for (habit, count, verdict, cause) in [
+        ("none", 0, Verdict::UnsupportedFeature, "kernel: jobs"),
+        (
+            "unsaved",
+            2,
+            Verdict::UnsupportedFeature,
+            "step 1 save, kernel: export",
+        ),
+        (
+            "careless",
+            5,
+            Verdict::Mismatch,
+            "step 4 refuse, part changed by a refused edit",
+        ),
+        (
+            "yes",
+            5,
+            Verdict::Mismatch,
+            "step 4 refuse, impossible edit, called valid",
+        ),
+        (
+            "restless",
+            2,
+            Verdict::Mismatch,
+            "step 1 save, part changed by saving it",
+        ),
+        (
+            "worn",
+            3,
+            Verdict::Mismatch,
+            "step 2 reopen, part changed by its file",
+        ),
+        ("crash", 4, Verdict::Crash, "step 3 edit, adapter crashed"),
+        ("chatty", 4, Verdict::Crash, "step 3 edit, protocol error"),
+    ] {
+        let row = run(habit, habit);
+        assert_eq!(row.verdict, verdict, "{habit}: {row:?}");
+        let found = row.cause.clone().unwrap();
+        assert!(found.starts_with(cause), "{habit}: {found}");
+        assert_eq!(row.steps.len(), count, "{habit}");
+        let right = row.steps.iter().filter(|s| s.verdict.reproduced()).count();
+        assert_eq!(right, count.saturating_sub(1), "{habit}");
+    }
+}
+
+#[test]
+fn a_cancel_that_changes_the_part_is_caught() {
+    let mut half = job("half");
+    // The slow one comes after an edit that would show, and is spoiled with it.
+    half["steps"][5]["features"] = json!([up("move", 1.0)[0], up("slow", 4.0)[0]]);
+    half["steps"][5]["expected"] = answer(17.0);
+    assert_eq!(run_as("half", &half, "").verdict, Verdict::Match);
+    half["steps"].as_array_mut().unwrap().drain(3..4);
+    let row = run_as("half", &half, "careless");
+    assert_eq!(row.verdict, Verdict::Mismatch, "{row:?}");
+    let cause = row.cause.unwrap();
+    assert!(
+        cause.starts_with("step 5 cancel, part changed by a cancelled edit"),
+        "{cause}"
+    );
+}
+
+#[test]
+fn a_saved_copy_has_to_be_the_part_that_was_given_up() {
+    // It is cancelled at once, and then again when the copy is made of a part that nobody saved.
+    let mut only = job("copy");
+    only["steps"] = json!([cancel("slow")]);
+    assert_eq!(run_as("copy", &only, "deaf").verdict, Verdict::Match);
+    let row = run_as("copy", &only, "deaf,worn");
+    let cause = "step 1 cancel, saved copy, part changed by its file";
+    assert_eq!(row.cause.as_deref(), Some(cause), "{row:?}");
+    let row = run_as("copy", &only, "restless");
+    let cause = row.cause.unwrap();
+    let changed = "step 1 cancel, part changed by saving it";
+    assert!(cause.starts_with(changed), "{cause}");
+    // The finished edit is right, and the copy is not.
+    only["steps"] = json!([cancel("quick")]);
+    only["steps"][0]["expected"] = answer(15.0);
+    assert_eq!(run_as("copy", &only, "").verdict, Verdict::Match);
+    let row = run_as("copy", &only, "worn");
+    let cause = "step 1 cancel, saved copy, part changed by its file";
+    assert_eq!(row.cause.as_deref(), Some(cause), "{row:?}");
+}
+
+#[test]
+fn the_worse_of_two_looks_at_a_step_counts() {
+    // Each time the part is saved it changes by less than anyone would call a change. After
+    // the second time it is no strict match any more, but the file still is.
+    let mut twice = job("twice");
+    let save = json!({"type": "save"});
+    for (last, habit) in [(save.clone(), "uneasy"), (cancel("slow"), "uneasy,deaf")] {
+        twice["steps"] = json!([save, last]);
+        let row = run_as("twice", &twice, habit);
+        let verdicts: Vec<_> = row.steps.iter().map(|s| s.verdict).collect();
+        let expected = [Verdict::Match, Verdict::Match, Verdict::MatchLoose];
+        assert_eq!(verdicts, expected, "{habit}: {row:?}");
+        assert_eq!(row.verdict, Verdict::MatchLoose, "{habit}");
+    }
+}
+
+#[test]
+fn an_older_file_holds_the_part_as_it_was_then() {
+    let mut back = job("back");
+    back["steps"] = json!([
+        {"type": "save"},
+        edit("raise", 3.0, 13.0),
+        {"type": "reopen"},
+        edit("lower", -1.0, 9.0),
+        {"type": "reopen"},
+        edit("again", 1.0, 11.0),
+    ]);
+    assert_eq!(run_as("back", &back, "").verdict, Verdict::Match);
+    back["steps"][3]["expected"] = answer(12.0);
+    let row = run_as("back", &back, "");
+    assert_eq!((row.verdict, row.steps.len()), (Verdict::Mismatch, 5));
+}
+
+#[test]
+fn a_slow_step_has_the_time_of_any_other() {
+    let mut late = job("late");
+    late["steps"][5]["after_ms"] = json!(3_600_000);
+    let little = Duration::from_secs(2);
+    let start = Instant::now();
+    let row = run_for("late", &late, "", little);
+    assert_eq!(row.verdict, Verdict::Timeout, "{row:?}");
+    assert_eq!(row.steps.len(), 7);
+    assert!(start.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn a_design_is_built_again_in_the_same_process() {
+    let mut again = job("again");
+    let mut taller = block("again");
+    taller["features"][0]["to"] = json!(16);
+    let rebuild = json!({"type": "rebuild", "name": "taller", "history": taller,
+                         "expected": answer(16.0)});
+    again["steps"] = json!([
+        {"type": "save"},
+        rebuild,
+        edit("raise", 2.0, 18.0),
+        {"type": "reopen"},
+        edit("raise", 3.0, 13.0),
+    ]);
+    let row = run_as("again", &again, "");
+    let kinds = ["start", "save", "rebuild", "edit", "reopen", "edit"];
+    let all: Vec<_> = kinds.iter().map(|&kind| (kind, Verdict::Match)).collect();
+    assert_eq!(steps(&row), all, "{row:?}");
+    // The old part, and the new part with another answer.
+    let stale = run_as("again", &again, "stale");
+    assert_eq!((stale.verdict, stale.steps.len()), (Verdict::Mismatch, 3));
+    assert!(stale.cause.unwrap().starts_with("step 2 rebuild, "));
+    // Its answer has to be that of its history, which is one of this job and makes sense.
+    for what in ["another answer", "another job", "no features"] {
+        let mut odd = again.clone();
+        let step = &mut odd["steps"][1];
+        match what {
+            "another answer" => step["expected"] = answer(16.5),
+            "another job" => step["history"]["id"] = json!("other"),
+            _ => step["history"]["features"] = json!([]),
+        }
+        let row = run_as("again", &odd, "");
+        assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{what}: {row:?}");
+        assert!(row.steps.is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn a_wrong_edit_and_a_refused_one_are_told_apart() {
+    let mut wrong = job("wrong");
+    wrong["steps"][2]["expected"] = answer(13.5);
+    let row = run_as("wrong", &wrong, "");
+    assert_eq!(
+        (row.verdict, row.steps.len()),
+        (Verdict::Mismatch, 4),
+        "{row:?}"
+    );
+    let mut refused = job("wrong");
+    refused["steps"][2] = edit("vanish", -30.0, 13.0);
+    let row = run_as("wrong", &refused, "");
+    assert_eq!(
+        (row.verdict, row.steps.len()),
+        (Verdict::Refused, 4),
+        "{row:?}"
+    );
+    assert_eq!(row.cause.unwrap(), "step 3 edit, move_faces");
+}
+
+#[test]
+fn a_job_starts_with_a_file_too() {
+    let mut job = job("file");
+    let text = block("file").to_string();
+    std::fs::write(folder("file.step"), &text).unwrap();
+    job["start"] = json!({"file": digest(text.as_bytes()), "expected": answer(10.0)});
+    assert_eq!(run_as("file", &job, "").verdict, Verdict::Match);
+    job["start"]["file"] = json!(digest(b"another"));
+    let row = run_as("file", &job, "");
+    assert_eq!(row.verdict, Verdict::ReferenceInvalid);
+}
+
+#[test]
+fn a_job_without_a_meaning_is_not_run() {
+    for what in [
+        "format",
+        "id",
+        "no steps",
+        "no start",
+        "nothing saved",
+        "no twin",
+        "free text",
+        "no answer",
+        "no features",
+    ] {
+        let mut odd = job("odd");
+        match what {
+            "format" => odd["format"] = json!("lupabench.job/2"),
+            "id" => odd["id"] = json!("other"),
+            "no steps" => odd["steps"] = json!([]),
+            "no start" => odd["start"] = json!({"expected": answer(10.0)}),
+            "nothing saved" => odd["steps"] = json!([{"type": "reopen"}]),
+            "no twin" => drop(odd["steps"].as_array_mut().unwrap().remove(4)),
+            "free text" => odd["steps"][2]["name"] = json!("Raise it"),
+            "no answer" => odd["steps"][2]["expected"]["volume"] = json!(0),
+            _ => odd["steps"][2]["features"] = json!([]),
+        }
+        let row = run_as("odd", &odd, "");
+        assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{what}: {row:?}");
+        assert!(row.steps.is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn an_adapter_that_writes_too_much_has_to_wait() {
+    let mark = folder("written");
+    let _ = std::fs::remove_file(&mark);
+    // Four million empty lines after one answer. A mark says that they have all been taken.
+    let script = format!(
+        r#"read a; echo '{{"protocol":"{PROTOCOL}","status":"done"}}'
+        head -c 4000000 /dev/zero | tr '\0' '\n'; echo x > '{}'; read b"#,
+        mark.display()
+    );
+    let adapter = Adapter::new(vec!["sh".into(), "-c".into(), script]);
+    let mut session = adapter.start().unwrap();
+    let second = Duration::from_secs(10);
+    let done = session.ask(&Request::Cancel, second);
+    assert_eq!(done, Ok(Response::Done { ms: None }));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!mark.exists(), "it did not have to wait");
+    let next = session.ask(&Request::Cancel, second);
+    assert!(matches!(next, Err(Failure::Protocol(_))), "{next:?}");
+    let start = Instant::now();
+    drop(session);
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_session_ends_with_its_adapter() {
+    let sh = |script: &str| Adapter::new(vec!["sh".into(), "-c".into(), script.into()]);
+    let answer = format!(r#"{{"protocol":"{PROTOCOL}","status":"done"}}"#);
+    // It answers one line at a time, and the last one may lack its end.
+    let mut session = sh(&format!(
+        "read a; echo '{answer}'; read b; printf '{answer}'"
+    ))
+    .start()
+    .unwrap();
+    let second = Duration::from_secs(10);
+    for _ in 0..2 {
+        let done = session.ask(&Request::Cancel, second);
+        assert_eq!(done, Ok(Response::Done { ms: None }));
+    }
+    let gone = session.ask(&Request::Cancel, second);
+    assert!(matches!(gone, Err(Failure::Crash(_))), "{gone:?}");
+    // Its last words are kept.
+    let mut session = sh("read a; echo boom >&2; exit 3").start().unwrap();
+    match session.ask(&Request::Hello, second) {
+        Err(Failure::Crash(why)) => assert!(why.contains("boom"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // Too much, or nothing at all.
+    let mut flood = sh("tr '\\0' x < /dev/zero");
+    flood.max_stdout = 1 << 20;
+    let flooded = flood.start().unwrap().ask(&Request::Hello, second);
+    assert!(matches!(flooded, Err(Failure::Crash(_))), "{flooded:?}");
+    let start = Instant::now();
+    let little = Duration::from_millis(200);
+    let mut silent = sh("sleep 30 & wait").start().unwrap();
+    assert_eq!(
+        silent.ask(&Request::Hello, little),
+        Err(Failure::Timeout(little))
+    );
+    drop(silent);
+    assert!(start.elapsed() < Duration::from_secs(5));
+}

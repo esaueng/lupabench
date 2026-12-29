@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "cabinet-hinge",
+ "edits": [
+  "bigger-screws",
+  "wider-space",
+  "no-nail"
+ ],
+ "refuse": {
+  "edit": "bigger-screws",
+  "set": {
+   "radius": "2 * long"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    15,
+    15,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 12,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "thicker-sheet",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "sheet": "sheet + 0.3"
+  },
+  "keeps": "soft"
+ }
+}

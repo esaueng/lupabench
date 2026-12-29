@@ -1,0 +1,51 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "shelf-bracket",
+ "edits": [
+  "bigger-screws",
+  "taller",
+  "rounder"
+ ],
+ "refuse": {
+  "edit": "rounder",
+  "set": {
+   "radius": "1.1 * width"
+  },
+  "request": "N3",
+  "room": "width",
+  "why": "No face beside its edge is wide enough"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    2,
+    12,
+    40
+   ],
+   "x": [
+    0,
+    1,
+    0
+   ],
+   "y": [
+    0,
+    0,
+    1
+   ]
+  },
+  "size": 12,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "longer",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "long": "long + 5"
+  },
+  "keeps": "corners"
+ }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "lupabench"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Real-part qualification suite for B-rep kernels: replay real CAD histories, judge against the reference kernel's B-rep"
+repository = "https://github.com/esaueng/lupabench"
+publish = false
+
+# Kernel-neutral by construction: no dependency on any kernel. A kernel
+# plugs in only through the adapter protocol (docs/protocol.md), a
+# subprocess speaking JSON over stdin and stdout.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10.9"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+panic = "deny"
+module_name_repetitions = "allow"
+# Geometry code reads best with the textbook's single-letter names.
+many_single_char_names = "allow"
+similar_names = "allow"
+doc_markdown = "allow"
+too_long_first_doc_paragraph = "allow"

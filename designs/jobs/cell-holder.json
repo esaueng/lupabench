@@ -1,0 +1,51 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "cell-holder",
+ "edits": [
+  "bigger-screws",
+  "lower",
+  "rounder"
+ ],
+ "refuse": {
+  "edit": "rounder",
+  "set": {
+   "radius": "1.1 * ((cells - 1) * pitch + across + 2 * side)"
+  },
+  "request": "N3",
+  "room": "(cells - 1) * pitch + across + 2 * side",
+  "why": "No face beside its edge is wide enough"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    0,
+    0,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 20,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "wider-pitch",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "pitch": "pitch + 1"
+  },
+  "keeps": "corners"
+ }
+}

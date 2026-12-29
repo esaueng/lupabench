@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "three-belt-pulley",
+ "edits": [
+  "smaller-holes",
+  "deeper-key",
+  "no-screws"
+ ],
+ "refuse": {
+  "edit": "smaller-holes",
+  "set": {
+   "radius": "2 * outside"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    39,
+    22.5,
+    5.5
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    1,
+    0
+   ]
+  },
+  "size": 12,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "larger",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "outside": "outside + 10"
+  },
+  "keeps": "soft"
+ }
+}

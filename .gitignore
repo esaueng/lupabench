@@ -1,0 +1,15 @@
+# Build output
+/target/
+
+# Corpus cache and run results: never committed (third-party data).
+/cache/
+/results/
+/.lupabench/
+*.7z
+*.tar
+*.tar.gz
+
+# Optional offline tooling
+__pycache__/
+.ruff_cache/
+*.gguf

@@ -1,0 +1,73 @@
+diff --git a/tools/lupabench-adapter/Cargo.toml b/tools/lupabench-adapter/Cargo.toml
+index f9653e3..7140e93 100644
+--- a/tools/lupabench-adapter/Cargo.toml
++++ b/tools/lupabench-adapter/Cargo.toml
+@@ -12,6 +12,10 @@ version = "0.1.0"
+ name = "remus-lupabench-adapter"
+ path = "src/main.rs"
+ 
++[features]
++# Read STEP files.
++step = []
++
+ [dependencies]
+ remus-blend.workspace = true
+ remus-check.workspace = true
+diff --git a/tools/lupabench-adapter/src/lib.rs b/tools/lupabench-adapter/src/lib.rs
+index d59829c..21f48e0 100644
+--- a/tools/lupabench-adapter/src/lib.rs
++++ b/tools/lupabench-adapter/src/lib.rs
+@@ -214,6 +214,12 @@ pub fn handle(envelope: Envelope) -> Response {
+                 Err(refusal) => refusal.into_response(),
+             }
+         }
++        #[cfg(not(feature = "step"))]
++        Request::Reference { .. } => Response::Unsupported {
++            feature: "reference".to_owned(),
++            reason: "this build cannot read files".to_owned(),
++        },
++        #[cfg(feature = "step")]
+         Request::Reference { files, options, .. } => {
+             let started = Instant::now();
+             let mut topo = Topology::new();
+diff --git a/tools/lupabench-adapter/src/replay.rs b/tools/lupabench-adapter/src/replay.rs
+index ea723fd..f278cc3 100644
+--- a/tools/lupabench-adapter/src/replay.rs
++++ b/tools/lupabench-adapter/src/replay.rs
+@@ -26,14 +26,14 @@ use remus_math::tolerance::Tolerance;
+ use remus_math::vec::{Point3, Vec3};
+ use remus_operations::OperationsError;
+ use remus_operations::blend_ops::{
+-    BlendResult, blend_failure_code, chamfer_v2, fillet_cascade, fillet_mitered,
++    BlendResult, blend_failure_code, chamfer_v2, fillet_cascade,
+ };
+ use remus_operations::boolean::{BooleanOp, boolean};
+ use remus_operations::extrude::extrude;
+ use remus_operations::revolve::revolve;
+ use remus_topology::Topology;
+ use remus_topology::builder::make_circle_edge_with_ref;
+-use remus_topology::edge::{Edge, EdgeCurve};
++use remus_topology::edge::{Edge, EdgeCurve, EdgeId};
+ use remus_topology::face::{Face, FaceId, FaceSurface};
+ use remus_topology::solid::SolidId;
+ use remus_topology::vertex::Vertex;
+@@ -442,6 +442,19 @@ fn fillet(
+     blended(result, "fillet")
+ }
+ 
++/// Remus leaves this out of its WebAssembly build.
++fn fillet_mitered(
++    _: &mut Topology,
++    _: SolidId,
++    _: &[EdgeId],
++    _: f64,
++) -> Result<BlendResult, OperationsError> {
++    Err(OperationsError::Unsupported {
++        operation: "fillet",
++        reason: "mitred corners are not in the WebAssembly build".into(),
++    })
++}
++
+ /// Bevel the selected edges of `body`.
+ fn chamfer(
+     topo: &mut Topology,

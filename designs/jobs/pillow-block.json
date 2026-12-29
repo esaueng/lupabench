@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "pillow-block",
+ "edits": [
+  "bigger-bore",
+  "deeper-seat",
+  "no-grease"
+ ],
+ "refuse": {
+  "edit": "bigger-bore",
+  "set": {
+   "radius": "2 * length"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    22.5,
+    17,
+    30
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    0,
+    -1
+   ]
+  },
+  "size": 15,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "thicker-base",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "base": "base + 3"
+  },
+  "keeps": "foot"
+ }
+}

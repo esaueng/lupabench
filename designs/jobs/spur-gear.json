@@ -1,0 +1,49 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "spur-gear",
+ "edits": [
+  "bigger-holes",
+  "longer-hub",
+  "no-key"
+ ],
+ "refuse": {
+  "edit": "bigger-holes",
+  "set": {
+   "radius": "4 * root"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    0,
+    -12,
+    -7
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 6,
+  "deep": 0.3
+ },
+ "rebuild": {
+  "id": "wider-face",
+  "covers": [
+   "K3"
+  ],
+  "change": {
+   "face": "face + 2"
+  },
+  "keeps": null
+ }
+}

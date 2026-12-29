@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""Settle the answers of designs, and make cases of them.
+
+    python3 -B tools/settle.py designs/*.json --check                 # are the answers those of the designs? Without a kernel
+    python3 -B tools/settle.py designs/*.json --cases cache/designs   # a suite for `lupabench run`. Without a kernel
+    python3 -B tools/settle.py designs/*.json --write --cli target/release/lupabench --adapter ONE --adapter OTHER
+
+An answer is settled when two kernels that share no code make the same part, and the recipe checker supports it. It is for a design as it
+is, and after each of its edits. Then mistakes are planted, and neither the test points nor the judge may take one for the right part.
+The tool tells kernels apart by the names that their adapters give. Whoever settles has to know that none is a copy of another.
+Answers are in `answers/ID.json` beside the designs. docs/designs.md has the rules.
+"""
+
+import argparse
+import hashlib
+import itertools
+import json
+import math
+import shlex
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
+
+import blends
+import design
+import design_jobs
+import landmarks
+import recipe
+import steps
+from suites import encode, write_suite
+
+FORMAT = "lupabench.answers/1"
+# What the answer for a part says. One that can be edited by faces also has `by_faces`.
+KEYS = {"volume", "area", "bbox", "shells", "clearance", "history", "evidence", "kernels", "points", "digest"}
+# Two parts are the same if their volumes and areas are, as a share, and their boxes, as a share of the diagonal. The judge compares the shapes.
+STRICT = 1e-6
+# Test points for each step, in pairs, and the digits after the point that they are rounded to.
+PAIRS, DIGITS = 3, 5
+# How many mistakes are looked at together. Those of a large design are shared out, and each share may add test points.
+SHARE = 12
+# How many times closer to the surface they may be, if none shows a mistake otherwise. And how close at the most, as a share of the diagonal:
+# the judge asks for a mesh that is four times finer than the closest point.
+CLOSER, LEAST = (1, 4, 16), 1e-5
+# How fine the meshes are, as a share of what the judge calls the scale of a part. And how much finer they are made when two kernels are
+# compared: one can miss what is asked for on one face, and not with other numbers. If the parts are the same with one of these, they are.
+FINENESS, FINER = 0.001, (1.0, 0.7, 0.4)
+# How a dimension is made wrong: by a tenth of a size, and by one where it counts something. The first of these that the limits allow.
+WRONG = "* 1.1", "* 0.9", "+ 1", "- 1"
+# What a kernel gets for one part, in seconds.
+PATIENCE = 300
+
+
+# The parts of a design.
+
+
+def names(doc, chains=()):
+    """The edits that lead to each part that is asked for: none, each alone, and several in turn, such as `wider--taller`."""
+    return [None, *(edit["id"] for edit in doc["edits"]), *chains]
+
+
+def forms(doc, chains=()):
+    """The compiled history of every part that is asked for, and that of the same edit done by faces, or None. Of several edits, the last one."""
+    direct = {edit["id"] for edit in doc["edits"] if "direct" in edit}
+    for name in names(doc, chains):
+        by_faces = name and name.rpartition("--")[2] in direct
+        yield design.history(design.edited(doc, name) if name else doc), design.direct(doc, name) if by_faces else None
+
+
+def digest(history):
+    return hashlib.sha256(encode(history)).hexdigest()
+
+
+def signed(answer):
+    """With a digest of all that it says."""
+    return answer | dict(digest=digest({name: some for name, some in answer.items() if name != "digest"}))
+
+
+def intact(answer):
+    """Is it as it was settled? A test point that shows a mistake no more can still be on its side, so nothing else would tell."""
+    try:
+        return signed(answer) == answer
+    except ValueError:
+        # Something is no number.
+        return False
+
+
+def kept(path):
+    return path.parent / "answers" / path.name
+
+
+def read(path):
+    """A design, with the edits in a row that its job needs, if it has one."""
+    doc, plan = design_jobs.read(path)
+    return doc, design_jobs.chains(plan)
+
+
+# Test points.
+
+
+def points(body, mistakes):
+    """A few points for each step, in pairs, one inside and one outside, and the mistakes that none of them shows. The pairs are spread over what
+    the step makes, and more are added where a mistake would get past them. If all do, there may be something in the wrong part that should not
+    be there, such as a hole that an edit takes away. Then points come from its own steps. For a small mistake they are closer to the surface."""
+    out, missed, near = {}, [], {1: by_step(body)}
+    for name, made in near[1].items():
+        sure = [min(abs(body.value(p)) for p, _ in pair) for pair in made]
+        clear = [pair for pair, far in zip(made, sure) if far >= 0.9 * max(sure)]
+        chosen = [clear[k * len(clear) // PAIRS] for k in range(min(PAIRS, len(clear)))]
+        out[name] = [point for pair in chosen for point in pair]
+    for what, other in mistakes:
+        if any(shows(other, point) for some in out.values() for point in some):
+            continue
+        for mine, closer in itertools.product((True, False), CLOSER):
+            if mine:
+                near[closer] = made = near.get(closer) or by_step(body, closer)
+            else:
+                made = {name: [[(p, not inside) for p, inside in pair] for pair in some] for name, some in by_step(other, closer).items()}
+            tell = [(name, point) for name, some in made.items() for pair in some for point in pair]
+            tell = [(name, point) for name, point in tell if shows(other, point) and body.side(point[0]) is point[1]]
+            # The one that is sure for both.
+            sure = [min(abs(part.value(point[0])) for part in (body, other)) for _, point in tell]
+            if max(sure, default=0) >= LEAST * math.dist(*body.span):
+                name, point = tell[sure.index(max(sure))]
+                out.setdefault(name, []).append(point)
+                break
+        else:
+            missed.append(what)
+    return out, missed
+
+
+def by_step(body, closer=1):
+    """The test points of the recipe checker for each step, in pairs."""
+    found = landmarks.landmarks(body, closer)
+    if vague := [name for name, seen in found["steps"].items() if seen["undecided"] or not seen["shown"]]:
+        raise ValueError(f"step {vague[0]} has no test points, or some that are not decided")
+    flat = iter((tuple(round(c, DIGITS) + 0.0 for c in p), inside) for p, inside in found["witnesses"])
+    return {name: [(next(flat), next(flat)) for _ in range(seen["shown"])] for name, seen in found["steps"].items()}
+
+
+def shows(body, point):
+    """Does a point tell that this is not the part?"""
+    p, inside = point
+    return body.side(p) is (not inside)
+
+
+def clearance(body, given):
+    """How far each point is from the surface, at least. They have to be on the right side."""
+    near = math.inf
+    for name, some in given.items():
+        for p, inside in some:
+            if body.side(tuple(p)) is not inside:
+                raise ValueError(f"a test point of step {name} is on the other side")
+            near = min(near, abs(body.value(tuple(p))))
+    return near
+
+
+# Mistakes.
+
+
+def without(history, name):
+    """A history that leaves out a step, and copies of it."""
+    out, gone = [], {name}
+    for feature in history["features"]:
+        if feature.get("of", {}).get("type") == "features":
+            feature = feature | dict(of=feature["of"] | dict(names=[one for one in feature["of"]["names"] if one not in gone]))
+            if not feature["of"]["names"]:
+                gone.add(feature["name"])
+        if feature["name"] not in gone:
+            out.append(feature)
+    return history | dict(features=out)
+
+
+def off(doc, name):
+    """A design with a wrong dimension, or None if the limits allow no other."""
+    for change in WRONG:
+        planted = dict(id="planted", change={name: f"{name} {change}"})
+        try:
+            return design.history(design.edited(doc | dict(edits=[planted]), "planted"))
+        except design.DesignError:
+            continue
+    return None
+
+
+def mistakes(doc, k, chains=()):
+    """Histories that are not part k, by what is wrong with them: a step is left out, a dimension is off, an edit is not done, or another one
+    is."""
+    parts, edits = [history for history, _ in forms(doc, chains)], names(doc, chains)
+    here = [(f"without step {f['name']}", without(parts[k], f["name"])) for f in parts[k]["features"][1:]]
+    if k:
+        # What the last edit does not touch has the same points as before it.
+        before = parts[edits.index(edits[k].rpartition("--")[0] or None)]["features"]
+        here = [one for one, f in zip(here, parts[k]["features"][1:]) if f not in before]
+    else:
+        here += [(f"{name} is off", made) for name in doc["dimensions"] if (made := off(doc, name))]
+    here += [(f"the part of {other['id']}", other) for j, other in enumerate(parts) if j != k]
+    return [(what, made) for what, made in here if made["features"] != parts[k]["features"]]
+
+
+# The recipe checker.
+
+
+def named(history):
+    return [step | dict(id=feature["name"]) for step, feature in zip(steps.history(history), history["features"], strict=True)]
+
+
+def supported(path, k, first=0):
+    """What the recipe checker has to say about one part of a design: its test points, and how many mistakes they show, from the `first` one on."""
+    doc, chains = read(path)
+    edits = (names(doc, chains)[k] or "").split("--") if k else []
+    history = list(forms(doc, chains))[k][0]
+    like = recipe.Body([])
+    if not first:
+        found = recipe.compare(steps.design(doc, edits), steps.history(history), like)
+        said, status = recipe.told(found, [f["name"] for f in history["features"]])
+        if status or found["open"]:
+            raise ValueError(f"{history['id']}: the recipe checker does not support it: {said}")
+    body, planted, impossible = recipe.Body(steps.design(doc, edits), like), [], []
+    for what, made in mistakes(doc, k, chains)[first : first + SHARE]:
+        try:
+            planted.append((what, recipe.Body(named(made), like)))
+        except (blends.Impossible, ValueError):
+            impossible.append(what)
+    given, missed = points(body, planted)
+    # Without those that are closer, for the comparison of two kernels. It says itself how fine the meshes are.
+    pairs = {feature["name"]: given[feature["name"]][: 2 * PAIRS] for feature in history["features"]}
+    return dict(points=given, clearance=clearance(body, given), missed=missed, planted=len(planted), impossible=impossible,
+                pairs=dict(points=pairs, clearance=clearance(body, pairs)))
+
+
+def together(shares):
+    """What came out for all mistakes of a part."""
+    points = {}
+    for name, some in (item for share in shares for item in share["points"].items()):
+        mine = points.setdefault(name, [])
+        mine += [point for point in some if point not in mine]
+    out = {name: sum((share[name] for share in shares[1:]), shares[0][name]) for name in ("missed", "planted", "impossible")}
+    return out | dict(points=points, clearance=min(share["clearance"] for share in shares), pairs=shares[0]["pairs"])
+
+
+# Kernels and the judge.
+
+
+def ask(adapter, request):
+    try:
+        done = subprocess.run([adapter], input=json.dumps(dict(protocol="lupabench/1") | request), capture_output=True, text=True, timeout=PATIENCE)
+        return json.loads(done.stdout)
+    except (subprocess.TimeoutExpired, ValueError):
+        return dict(status="error")
+
+
+def judged(options, folder, name, kind, records, adapter, other=None, fineness=FINENESS):
+    """The grade of every case, by its ID."""
+    suite, out = folder / f"{name}-cases", folder / name
+    write_suite(suite, kind, "designs", "Apache-2.0", records)
+    command = [options.cli, "run", "--suite", suite, "--adapter", adapter, "--split", "all", "--output", out]
+    command += ["--jobs", str(min(options.jobs, 6)), "--timeout-ms", str(1000 * PATIENCE), "--deflection", str(fineness)]
+    command += (["--reference-adapter", other] if other else [])
+    done = subprocess.run(command, capture_output=True, text=True)
+    if not (out / "ledger.json").is_file():
+        raise ValueError(f"lupabench run: {done.stderr.strip()}")
+    rows = {row["id"]: row for row in json.loads((out / "ledger.json").read_bytes())["rows"]}
+    if not other and (bad := [row for row in rows.values() if row["verdict"] == "reference-invalid"]):
+        raise ValueError(f"{bad[0]['id']}: the judge cannot use this case: {bad[0].get('reason')}")
+    return rows
+
+
+def case(history, answer, rebuilt=None):
+    """A case with a settled answer. `rebuilt` makes the finished part without an edit by faces."""
+    out = dict(format="lupabench.case/1", history=history, parameters=dict(design=history["id"]), expected=design_jobs.expected(answer))
+    return encode(out | (dict(rebuilt=rebuilt) if rebuilt else {}))
+
+
+def by_faces(name):
+    return f"{name}--by-faces"
+
+
+def cases(doc, answers, chains=()):
+    for history, direct in forms(doc, chains):
+        answer = answers["parts"].get(history["id"])
+        if not answer:
+            continue
+        yield history["id"], case(history, answer)
+        if direct:
+            name = by_faces(history["id"])
+            yield name, case(direct | dict(id=name), answer, history | dict(id=name))
+
+
+def close(a, b):
+    corners = [[c for end in ("min", "max") for c in body["bbox"][end]] for body in (a, b)]
+    # By the smaller box, so that a box that is far too large does not make room for itself.
+    room = STRICT * min(math.dist(body["bbox"]["min"], body["bbox"]["max"]) for body in (a, b))
+    return all(math.isclose(a[name], b[name], rel_tol=STRICT) for name in ("volume", "area")) and (
+        math.isfinite(room) and all(abs(c - d) <= room for c, d in zip(*corners, strict=True)))
+
+
+def agreeing(answer):
+    """The kernels that made the part as the answer has it."""
+    return {kernel for kernel, got in answer["kernels"].items() if type(got) is dict and close(answer, got)}
+
+
+def makers(kernels):
+    """The names of some kernels, without their versions."""
+    return {word for kernel in kernels for word in kernel.split()[:1]}
+
+
+def bare(answer):
+    """Does it name the two kernels that agreed, and say nothing of what else a kernel did?"""
+    kernels = answer["kernels"]
+    return (len(kernels) == 2 == len(makers(kernels)) and agreeing(answer) == {*kernels}
+            and all({*got} == {"volume", "area", "bbox"} for got in kernels.values()) and all({*got["bbox"]} == {"min", "max"} for got in (answer, *kernels.values()))
+            and {*answer.get("by_faces", ["history"])} == {"history"} and {*answer} - {"by_faces"} == KEYS)
+
+
+def fresh(answer, history, direct):
+    """Is this still the answer to what is asked for?"""
+    return answer["history"] == digest(history) and (direct and digest(direct)) == answer.get("by_faces", {}).get("history")
+
+
+def settled(path, doc, chains):
+    """The answers that a design has already, as far as they still belong to it, and tell its part from all the others that it has now."""
+    old, made = json.loads(kept(path).read_bytes())["parts"] if kept(path).is_file() else {}, list(forms(doc, chains))
+    old = {name: old[name] for history, direct in made if (name := history["id"]) in old and intact(old[name]) and bare(old[name]) and fresh(old[name], history, direct)}
+    vague = {name for name, _ in alike(old, {history["id"]: (history, body) for (history, _), body in zip(made, bodies(doc, chains))})} if old else ()
+    return {name: answer for name, answer in old.items() if name not in vague}
+
+
+def bodies(doc, chains):
+    """Every part of a design, for the recipe checker."""
+    like = recipe.Body([])
+    return [recipe.Body(steps.design(doc, name.split("--") if name else []), like) for name in names(doc, chains)]
+
+
+def alike(answers, made):
+    """The answers without a test point that tells their part from another one, and which one. `made` has the history and the body of each."""
+    for name, answer in answers.items():
+        for other, (history, body) in made.items():
+            if history["features"] != made[name][0]["features"] and not any(shows(body, point) for some in answer["points"].values() for point in some):
+                yield name, other
+
+
+def settle(options, paths):
+    """The answers of some designs, by path. Those that are settled stay."""
+    docs = {path: read(path) for path in paths}
+    for doc, _ in docs.values():
+        design.check(doc)
+    kernels = {}
+    for adapter in options.adapter:
+        hello = ask(adapter, dict(op="hello"))
+        if hello["status"] != "hello":
+            raise ValueError(f"{adapter} is not an adapter")
+        kernels[f"{hello['kernel']} {hello['version']}"] = adapter
+    if len(makers(kernels)) < 2:
+        raise ValueError("it takes two kernels that share no code")
+    with ProcessPoolExecutor(options.jobs) as pool:
+        old = dict(zip(docs, pool.map(settled, docs, *zip(*docs.values()))))
+    parts = [(path, k, history, direct) for path, asked in docs.items() for k, (history, direct) in enumerate(forms(*asked)) if history["id"] not in old[path]]
+    if not parts:
+        return {path: dict(format=FORMAT, design=doc["id"], parts=old[path]) for path, (doc, _) in docs.items()}
+    with ProcessPoolExecutor(options.jobs) as pool, ThreadPoolExecutor(options.jobs) as threads:
+        support = [[pool.submit(supported, path, k, first) for first in range(0, len(mistakes(docs[path][0], k, docs[path][1])) or 1, SHARE)]
+                   for path, k, _, _ in parts]
+        built = {(history["id"], name): threads.submit(ask, adapter, dict(op="replay", id=history["id"], history=history, options=dict(mesh=False, deflection=0.1)))
+                 for _, _, history, _ in parts for name, adapter in kernels.items()}
+        built = {key: got.result() for key, got in built.items()}
+        support = [together([share.result() for share in shares]) for shares in support]
+    answers, trials = {path: dict(format=FORMAT, design=doc["id"], parts={}) for path, (doc, _) in docs.items()}, {}
+    for (path, k, history, direct), found in zip(parts, support):
+        name = history["id"]
+        if found["missed"]:
+            raise ValueError(f"{name}: no test point shows that it is another part if {', '.join(found['missed'])}")
+        bodies = {kernel: got["body"] for kernel in kernels if (got := built[name, kernel])["status"] == "ok"}
+        two = next(((a, b) for a in bodies for b in bodies if a.split()[0] != b.split()[0] and close(bodies[a], bodies[b])), None)
+        if not two:
+            raise ValueError(f"{name}: no two kernels make the same part: " + ", ".join(f"{kernel} {body['volume']:.9g}" for kernel, body in bodies.items()))
+        # A design is one piece, without a closed hollow.
+        numbers = {key: bodies[two[0]][key] for key in ("volume", "area", "bbox")} | dict(shells=1, clearance=found["clearance"])
+        answers[path]["parts"][name] = numbers | dict(
+            history=digest(history), evidence="agreed", kernels={}, points=found["points"])
+        trials.setdefault(two, []).append((name, history, numbers | found["pairs"]))
+    with tempfile.TemporaryDirectory(dir=options.work) as folder:
+        judge(options, Path(folder), docs, kernels, answers, trials, {history["id"]: found["impossible"] for (_, _, history, _), found in zip(parts, support)})
+    for (path, _, history, _), found in zip(parts, support):
+        answers[path]["parts"][history["id"]] = signed(answers[path]["parts"][history["id"]])
+        print(f"{history['id']}: {found['planted'] + len(found['impossible'])} mistakes planted, {len(found['impossible'])} make no part")
+    for path, asked in docs.items():
+        both = old[path] | answers[path]["parts"]
+        answers[path]["parts"] = {name: both[name] for history, _ in forms(*asked) if (name := history["id"])}
+    return answers
+
+
+def judge(options, folder, docs, kernels, answers, trials, impossible):
+    """Each part against that of the other kernel, then what every kernel makes, by steps and by faces, and at last the mistakes. `impossible`
+    has those of each part that ask for something that no kernel can make."""
+    pairs = {name: two for two, some in trials.items() for name, _, _ in some}
+    for k, ((one, other), left) in enumerate(trials.items()):
+        for finer in FINER:
+            # The distance of the test points sets how fine the meshes are too, where it asks for more.
+            records = [(name, case(history, answer | dict(clearance=finer * answer["clearance"]))) for name, history, answer in left]
+            rows = judged(options, folder, f"pair-{k}-{finer}", "synthetic", records, kernels[one], kernels[other], finer * FINENESS)
+            left = [trial for trial in left if rows[trial[0]].get("grade") != "right"]
+            if not left:
+                break
+        else:
+            name = left[0][0]
+            raise ValueError(f"{name}: {one} and {other} do not make the same part: {json.dumps(rows[name])[:600]}")
+    asked = [(path, k, history, direct) for path, (doc, chains) in docs.items() for k, (history, direct) in enumerate(forms(doc, chains))
+             if history["id"] in answers[path]["parts"]]
+    records = [record for path, (doc, chains) in docs.items() for record in cases(doc, answers[path], chains)]
+    # What each kernel makes of the edits by faces decides whether a part is settled, and is not kept.
+    faces = {}
+    for k, (kernel, adapter) in enumerate(kernels.items()):
+        rows = judged(options, folder, f"kernel-{k}", "precision", records, adapter)
+        for path, _, history, direct in asked:
+            answer = answers[path]["parts"][history["id"]]
+            answer["kernels"][kernel] = told(rows[history["id"]])
+            if direct:
+                answer["by_faces"] = dict(history=digest(direct))
+                faces.setdefault(history["id"], []).append(told(rows[by_faces(history["id"])]))
+    for answer in answers.values():
+        for name, part in answer["parts"].items():
+            # Now with every test point. It has to be the two whose shapes were compared.
+            if not {*pairs[name]} <= agreeing(part):
+                raise ValueError(f"{name}: {' and '.join(pairs[name])} do not both get it right: {json.dumps(part['kernels'])[:600]}")
+            # The answer rests on these two, so it names no other.
+            part["kernels"] = {kernel: part["kernels"][kernel] for kernel in pairs[name]}
+            made = faces.get(name, [])
+            if any(got in ("wrong", "close") for got in made) and not any(type(got) is dict for got in made):
+                raise ValueError(f"{name}: no kernel makes this part by faces, and one makes another. Its two forms may ask for different parts")
+    plans, left, said = folder / "plans", [], {}
+    plans.mkdir()
+    for path, k, history, _ in asked:
+        answer, (doc, chains) = answers[path]["parts"][history["id"]], docs[path]
+        for i, (what, made) in enumerate(mistakes(doc, k, chains)):
+            name = f"{history['id']}--{i}"
+            said[name] = what, what in impossible[history["id"]]
+            (plans / f"{name}.json").write_bytes(encode(made))
+            left.append((name, case(history | dict(id=name), answer)))
+    # One kernel makes them all. What it cannot make goes to the next one, unless it is impossible.
+    for k, adapter in enumerate(kernels.values()):
+        stand_in = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "answer", str(plans.resolve()), adapter])
+        rows = judged(options, folder, f"mistakes-{k}", "precision", left, stand_in)
+        print(f"{len(rows)} mistakes in a kernel: {dict(Counter(row.get('grade') or row['verdict'] for row in rows.values()))}")
+        if passed := [f"{name} ({said[name][0]})" for name, row in rows.items() if row.get("grade") in ("right", "close")]:
+            raise ValueError("mistakes that the judge takes for the part: " + ", ".join(passed[:20]))
+        left = [(name, data) for name, data in left if rows[name].get("grade") != "wrong" and not said[name][1]]
+        if not left:
+            return
+    raise ValueError("mistakes that no kernel makes, so the judge has not seen them: " + ", ".join(f"{name} ({said[name][0]})" for name, _ in left[:20]))
+
+
+def answer(plans, adapter):
+    """Stand in for a kernel, and let it build something else than what is asked for."""
+    asked = json.load(sys.stdin)
+    if asked["op"] == "replay":
+        asked["history"] = json.loads((Path(plans) / f"{asked['id']}.json").read_bytes())
+    return subprocess.run([adapter], input=json.dumps(asked).encode()).returncode
+
+
+def told(row):
+    """The volume, the area and the box of a part that is right, or in a word what else came."""
+    if row.get("grade") == "right":
+        return {name: row["result"][name] for name in ("volume", "area", "bbox")}
+    return row.get("grade") or row["verdict"]
+
+
+# Files.
+
+
+def written(value, depth=4, margin=""):
+    """As JSON, with a line for each step's points and for each kernel."""
+    if not depth or not isinstance(value, dict) or not value:
+        return json.dumps(value)
+    inner = ",\n".join(f"{margin} {json.dumps(name)}: {written(some, depth - 1, margin + ' ')}" for name, some in value.items())
+    return f"{{\n{inner}\n{margin}}}"
+
+
+def checked(path):
+    """What is wrong with the answers of a design, without a kernel."""
+    (doc, chains), answers, wrong = read(path), json.loads(kept(path).read_bytes()), []
+    made, found, like = list(forms(doc, chains)), {}, recipe.Body([])
+    if {*answers} != {"format", "design", "parts"} or answers["format"] != FORMAT or answers["design"] != doc["id"] or list(answers["parts"]) != [history["id"] for history, _ in made]:
+        return [f"{doc['id']}: these are not the answers of this design"]
+    for edits, (history, direct) in zip(names(doc, chains), made):
+        name = history["id"]
+        answer, asked = answers["parts"][name], steps.design(doc, edits.split("--") if edits else [])
+        if not intact(answer):
+            wrong.append(f"{name}: the answer is not as it was settled")
+        elif not fresh(answer, history, direct):
+            wrong.append(f"{name}: it has changed since it was settled")
+        elif recipe.parting(asked, steps.history(history)) is not None:
+            wrong.append(f"{name}: the compiled history does not have the steps of the design")
+        elif len(makers(agreeing(answer))) < 2 or answer["evidence"] != "agreed":
+            wrong.append(f"{name}: no two kernels agree on it")
+        elif not bare(answer):
+            wrong.append(f"{name}: it says more than which two kernels agree")
+        elif answer["shells"] != 1:
+            wrong.append(f"{name}: a design is one piece")
+        elif not all(answer["points"].get(f["name"]) for f in history["features"]):
+            wrong.append(f"{name}: not every step has test points")
+        else:
+            try:
+                body = recipe.Body(asked, like)
+                found[name] = history, body
+                if body.zones():
+                    wrong.append(f"{name}: the recipe checker does not decide it everywhere")
+                near = clearance(body, answer["points"])
+                if not math.isclose(near, answer["clearance"], rel_tol=1e-9):
+                    wrong.append(f"{name}: the closest test point is {near:.6g} mm from the surface")
+            except ValueError as error:
+                wrong.append(f"{name}: {error}")
+    return wrong or [f"{name}: no test point shows that it is another part than {other}" for name, other in alike(answers["parts"], found)]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("designs", nargs="+", type=Path, metavar="DESIGN")
+    p.add_argument("--check", action="store_true", help="say whether the answers are those of the designs")
+    p.add_argument("--cases", type=Path, help="write a suite with every design, before and after each edit, and each edit by faces")
+    p.add_argument("--write", action="store_true", help="settle the answers and write them")
+    p.add_argument("--adapter", action="append", default=[], help="of a kernel. The first one also builds the planted mistakes")
+    p.add_argument("--cli", help="the lupabench program")
+    p.add_argument("--work", type=Path, help="where to put temporary files")
+    p.add_argument("--jobs", type=int, default=4)
+    options = p.parse_args()
+    if options.write:
+        for path, answers in settle(options, options.designs).items():
+            kept(path).parent.mkdir(exist_ok=True)
+            kept(path).write_text(written(answers) + "\n", encoding="utf-8")
+    if options.check:
+        with ProcessPoolExecutor(options.jobs) as pool:
+            wrong = [line for lines in pool.map(checked, options.designs) for line in lines]
+        print("\n".join(wrong) or f"the answers of {len(options.designs)} designs are settled")
+        if wrong:
+            return 1
+    if options.cases:
+        asked = [(*read(path), json.loads(kept(path).read_bytes())) for path in options.designs]
+        records = [record for doc, chains, answers in asked for record in cases(doc, answers, chains)]
+        print(write_suite(options.cases, "precision", "designs", "Apache-2.0", records), "cases written")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(answer(*sys.argv[2:]) if sys.argv[1:2] == ["answer"] else main())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"settle: {error}") from error

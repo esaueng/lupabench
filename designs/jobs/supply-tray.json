@@ -1,0 +1,50 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "supply-tray",
+ "edits": [
+  "bigger-fan",
+  "taller-posts",
+  "no-stud"
+ ],
+ "refuse": {
+  "edit": "bigger-fan",
+  "set": {
+   "radius": "2 * length"
+  },
+  "request": "N7",
+  "why": "Nothing is left of the part"
+ },
+ "cancel": {
+  "after": 2,
+  "at": {
+   "origin": [
+    -20,
+    0,
+    0
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    -1,
+    0
+   ]
+  },
+  "size": 20,
+  "deep": 0.5
+ },
+ "rebuild": {
+  "id": "wider",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "width": "width + 12"
+  },
+  "keeps": "bends"
+ }
+}

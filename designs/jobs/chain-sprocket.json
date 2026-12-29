@@ -1,0 +1,51 @@
+{
+ "format": "lupabench.job-plan/1",
+ "design": "chain-sprocket",
+ "edits": [
+  "smaller-lights",
+  "deeper-bolts",
+  "rounder-foot"
+ ],
+ "refuse": {
+  "edit": "rounder-foot",
+  "set": {
+   "radius": "1.1 * (high - wide)"
+  },
+  "request": "N3",
+  "room": "high - wide",
+  "why": "No face beside its edge is wide enough"
+ },
+ "cancel": {
+  "after": 1,
+  "at": {
+   "origin": [
+    16,
+    0,
+    20
+   ],
+   "x": [
+    1,
+    0,
+    0
+   ],
+   "y": [
+    0,
+    1,
+    0
+   ]
+  },
+  "size": 8,
+  "deep": 0.4
+ },
+ "rebuild": {
+  "id": "thicker",
+  "covers": [
+   "K3",
+   "K4"
+  ],
+  "change": {
+   "wide": "wide + 1"
+  },
+  "keeps": "foot"
+ }
+}
