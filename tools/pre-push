@@ -1,0 +1,13 @@
+#!/bin/sh
+# Check what goes to the public repository before it is there, since a check on GitHub comes after. To switch it on in a clone:
+#   install -m 755 tools/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"
+case "$2" in
+  *[/:]esaueng/lupabench | *[/:]esaueng/lupabench.git | *[/:]esaueng/lupabench/) ;;
+  *) exit 0 ;;
+esac
+check=$(git rev-parse --show-toplevel)/tools/public_only.py
+while read -r _ new _ _; do
+  # Only zeros stand for a branch that is deleted.
+  [ -z "$(printf %s "$new" | tr -d 0)" ] && continue
+  python3 -I "$check" "$new" || { echo "Not pushed." >&2; exit 1; }
+done
