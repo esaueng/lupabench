@@ -32,7 +32,7 @@ FEW_CELLS, VERY_ROUGH = 1_500, 40
 WAYS = 300
 
 # One of the two faces at an edge: its sheet, the side of it that is inside (1 where `Surface.far` is above zero, or -1), and
-# in the cross-section the way into the face and its line or circle.
+# in the cross-section the way into the face and its line or circle. That is None where the edge is a section of a ring.
 Ray = namedtuple("Ray", "sheet side way profile")
 
 
@@ -202,6 +202,38 @@ class OneOf(Face):
         return True if self.skin.linked(self.sheet, self.side, self.point, p) else None
 
 
+def section(curve, s):
+    """The direction that a ring has at a circle around another axis, if that is a section of it: that of this axis, all the way round. None if
+    not. A rounding that goes on around a corner begins and ends with such a circle."""
+    if not curve.round or s.kind != "turned" or s.shape[0] != "circle":
+        return None
+    way, gap = curve.view.way, minus(curve.view.place((0.0, curve.spot[1]), 0.0), s.origin)
+    return (0.0, 1.0) if abs(dot(way, s.way)) < blends.STRAIGHT and abs(dot(way, gap)) < blends.STRAIGHT * math.hypot(*gap) else None
+
+
+def in_front(piece, origin, way, fine):
+    """Is all of a piece on this side of a plane, for certain?"""
+    if isinstance(piece, solid.Moved):
+        return in_front(piece.base, piece.motion.back(origin), piece.motion.back_way(way), fine)
+    if not isinstance(piece, (solid.Extrusion, solid.Revolution)):
+        return False
+    if -solid.highest(piece, tuple(-c for c in way)) >= dot(origin, way) - fine:
+        return True
+    if isinstance(piece, solid.Extrusion) or piece.whole or piece.high - piece.low > math.pi + 1e-12 or abs(dot(minus(origin, piece.origin), way)) > fine:
+        return False
+    # No more than half a turn that begins or ends at the plane.
+    ends = (at((0, 0, 0), (-k * math.sin(t), piece.out), (k * math.cos(t), piece.side)) for t, k in ((piece.low, 1), (piece.high, -1)))
+    return any(math.dist(end, way) * math.dist(*piece.box) <= fine for end in ends)
+
+
+def within_reach(piece, p, r):
+    """May a face of a piece be this close to a point?"""
+    base = piece
+    while isinstance(base, solid.Moved):
+        base = base.base
+    return not isinstance(base, (solid.Extrusion, solid.Revolution)) or piece.value(p) >= -r
+
+
 def height(surface, p):
     """The place along the line that is turned to a cylinder or a cone."""
     _, a, b = surface.shape
@@ -221,6 +253,8 @@ class Skin:
         self.sheet = {id(sheet.surface): sheet for sheet in self.sheets}
         # Where more than two faces meet along a line.
         self.odd, self.seams, self.known = [], [], {}
+        # The circles that are sections of a ring, with all surfaces on them, and which pieces have a surface.
+        self.sections, self.owners, self.faced = [], {}, None
         for curve, spans in self.curves():
             self.join(curve, spans)
         self.crosses = [c for a, b in self.pairs() if (c := self.crossing(self.sheet[id(a)], self.sheet[id(b)]))]
@@ -278,6 +312,8 @@ class Skin:
 
     def join(self, curve, spans):
         found, short = [], 200 * self.fine / (curve.spot[0] if curve.round else 1)
+        if spans and any(section(curve, s) for s in spans[0][2]):
+            self.sections.append((curve, spans[0][2]))
         for low, high, on in spans:
             seen = self.meeting(curve, (low, high), on)
             if seen is None:
@@ -302,9 +338,9 @@ class Skin:
             profile = curve.view.profile(s)
             if s.close(here) > self.fine:
                 continue
-            if profile is None:
+            way = tangent(profile, curve.spot) if profile else section(curve, s)
+            if way is None:
                 return self.lose(curve, span, on)
-            way = tangent(profile, curve.spot)
             ways += [(math.atan2(k * way[1], k * way[0]) % TURN, s, profile, (k * way[0], k * way[1])) for k in (1, -1)]
         groups = []
         for one in sorted(ways, key=lambda w: w[0]):
@@ -337,10 +373,19 @@ class Skin:
         if rays[0].sheet is rays[1].sheet and dot2(rays[0].way, rays[1].way) < 0:
             rays[0].sheet.sides.add(rays[0].side)
             return None
-        return rays, (groups[second][0][0] - groups[first][0][0]) % TURN
+        angle = (groups[second][0][0] - groups[first][0][0]) % TURN
+        if abs(angle - math.pi) > 1e-6 and any(ray.profile is None for ray in rays):
+            # Only of a smooth edge the direction is enough.
+            return self.lose(curve, span, on)
+        return rays, angle
 
     def lose(self, curve, span, on):
         """It is not clear which faces meet here. They may still end here."""
+        here = curve.place(sum(span) / 2)
+        left = [s for s in on if any(within_reach(piece, here, self.fine) for piece in self.having(s))]
+        if len(left) < len(on):
+            # The box of a face that is turned goes on past it, and there it is no face. Without it that may be clear.
+            return self.meeting(curve, span, left)
         seam = Seam(curve, *span, (), 0.0)
         self.odd.append(seam)
         for s in on:
@@ -349,11 +394,12 @@ class Skin:
 
     def which(self, curve, t, group, deep):
         """Of surfaces that touch here, the one that has the face on this side."""
-        size = min([b for _, _, (what, _, b), _ in group if what == "circle"], default=0.0)
+        size = min([profile[2] if profile else curve.spot[0] for _, _, profile, _ in group if not profile or profile[0] == "circle"], default=0.0)
         for share in (1e-4, 1e-3, 1e-2, 0.1, 0.3):
             found = []
             for one in group:
-                _, s, (what, a, b), way = one
+                _, s, profile, way = one
+                what, a, b = profile or ("line", None, None)
                 if what == "line":
                     q = go(curve.spot, share * size, way)
                 else:
@@ -361,7 +407,8 @@ class Skin:
                     c, v = math.cos(turn), math.sin(turn)
                     x, y = curve.spot[0] - a[0], curve.spot[1] - a[1]
                     q = a[0] + c * x - v * y, a[1] + v * x + c * y
-                if self.on(s, 1 if s.far(deep) > 0 else -1, curve.view.place(q, t)):
+                p = curve.view.place(q, t)
+                if self.on(s, 1 if s.far(deep) > 0 else -1, p if profile else self.sheet[id(s)].feet(p)[0]):
                     found.append(one)
             if len(found) == 1:
                 return found[0]
@@ -391,12 +438,14 @@ class Skin:
 
     def crossing(self, a, b):
         """Points along the curve on which two faces meet, or None if they do not."""
-        cells = [(low, high) for low, high in blends.shared(a.surface, b.surface)]
+        cells = [cell for cell in blends.shared(a.surface, b.surface) if not self.only_joined(a.surface, b.surface, cell)]
         if not cells:
             return None
         cells, wide, out, count = [solid.grown(cell, self.fine) for cell in cells], math.inf, [], 0
         most, rough = (FEW_CELLS, VERY_ROUGH) if a.surface.kind == b.surface.kind == "ruled" else (CELLS, ROUGH)
         parts = 20 if any(s.surface.kind == "ruled" and not s.surface.curve for s in (a, b)) else 40
+        # The box of a piece that is turned by less than a whole turn holds all of its rings.
+        rings = [self.having(s.surface) for s in (a, b) if s.surface.kind == "turned" and s.surface.shape[0] == "circle"]
         # Once more from close by, if the curve is much smaller than that.
         while (size := math.dist(*solid.around(*cells)) / parts) < wide / 2:
             wide, out = size, []
@@ -407,6 +456,8 @@ class Skin:
                 low, high = cells.pop()
                 middle, half = tuple((x + y) / 2 for x, y in zip(low, high)), math.dist(low, high) / 2
                 if max(abs(s.surface.far(middle)) for s in (a, b)) > half or abs(self.body.value(middle)) > half:
+                    continue
+                if not all(any(within_reach(piece, middle, half + self.fine) for piece in pieces) for pieces in rings):
                     continue
                 if self.dark(middle, half):
                     a.dim = b.dim = True
@@ -443,6 +494,27 @@ class Skin:
             if self.edged(a, b, q) is not False and not self.touching(a, b, q, wide):
                 spots.append(q)
         return Cross(a, b, spots, wide) if spots else None
+
+    def only_joined(self, a, b, cell):
+        """Have two faces no more in common in a box than a section of a ring? So it is if the pieces with one of them are on one side of it, and
+        those with the other one on the other side. Without that it looks almost parallel all along it."""
+        for curve, on in self.sections:
+            if all(any(s is one for one in on) for s in (a, b)):
+                pieces = [[piece for piece in self.having(s) if solid.meet(piece.box, solid.grown(cell, self.fine))] for s in (a, b)]
+                spot, way = curve.place(0.0), curve.view.way
+                if any(all(in_front(piece, spot, tuple(i * k * c for c in way), self.fine) for i, some in zip((1, -1), pieces) for piece in some)
+                       for k in (1, -1)):
+                    return True
+        return False
+
+    def having(self, surface):
+        """The pieces with a face on a surface."""
+        if self.faced is None:
+            self.faced = [(piece, blends.faces(piece)) for piece in self.body.pieces()]
+        if id(surface) not in self.owners:
+            self.owners[id(surface)] = [piece for piece, some in self.faced if any(
+                s.kind == surface.kind and s.degree == surface.degree and all(abs(surface.far(p)) <= self.fine for p in s.spots()) for s in some)]
+        return self.owners[id(surface)]
 
     def edged(self, a, b, p):
         """Is there an edge at a point where two surfaces meet? None if that is not clear."""
@@ -1107,7 +1179,7 @@ class Core:
                 spot = seam.curve.view.place(go(seam.curve.spot, 3 * skin.step, ray.way), seam.middle())
                 depths.append(self.depth_at(ray.sheet, ray.side, (ray.sheet.feet(spot) or [spot])[0]))
                 self.deep[id(seam), k] = depths[-1]
-            if None in depths:
+            if None in depths or 0 in depths and any(ray.profile is None for ray in seam.rays):
                 self.odd.append(seam)
             elif all(depths) and 1e-6 < abs(seam.angle - math.pi) <= blends.SMOOTH:
                 # Such a shallow kink is not specified.
@@ -1155,7 +1227,7 @@ class Core:
         """What is not specified: around the rounded foot of a rib or a boss that has no hollow."""
         see, spot, size, near = seam.curve.view, seam.curve.spot, self.size, 100 * self.skin.fine
         for ray in seam.rays if self.deep[id(seam), 0] and self.deep[id(seam), 1] else ():
-            what, center, r = ray.profile
+            what, center, r = ray.profile or ("line", None, None)
             if what == "line":
                 continue
             way, _ = toward(center, spot)

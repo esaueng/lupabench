@@ -1285,6 +1285,69 @@ class Shells(unittest.TestCase):
         inner = 14 - 7 / math.sqrt(2)
         self.assertEqual([body.side((c, c, 5)) for c in (inner - 1e-6, inner + 1e-6)], [False, True])
 
+    def test_a_rounding_that_goes_around_a_corner(self):
+        """The rounded floor edge of a housing with round corners: along a side it is part of a cylinder, and around a corner part of a ring. How deep a point
+        is follows from its distance to the outline."""
+        def deep(d, z, small):
+            return small - math.hypot(small - d, small - z) if d < small and z < small else min(d, z)
+
+        def compare(body, spots, there, sizes):
+            for p in spots:
+                want, gap = there(*p)
+                if gap > 1e-6:
+                    with self.subTest(p=p, sizes=sizes):
+                        self.assertIs(body.side(p), want)
+                        # The same as far as it says that nothing changes.
+                        self.assertIs(there(*solid.at(p, (abs(body.value(p)) - 1e-9, solid.unit(tuple(draw.gauss(0, 1) for _ in range(3))))))[0], want)
+
+        draw = random.Random(1)
+        # Two half circles and two lines, turned by an angle that no box is along.
+        for turn, small, wall, r in (23, 1.6, 2.4, 14), (0, 3, 2, 9):
+            c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+            path = [dict(to=[15, -r]), dict(to=[15, r], center=[15, 0], turn="left"), dict(to=[-15, r]), dict(to=[-15, -r], center=[-15, 0], turn="left")]
+            cup = step("block", "new", dict(path=path)) | dict(to=20)
+            cup["sketch"] = cup["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[f"cos({turn})", f"sin({turn})", 0], y=[f"-sin({turn})", f"cos({turn})", 0]))
+            body = self.body(cup, dict(id="floor", type="fillet", needs=["block"], radius=small, edges=[dict(type="extreme", direction=DOWN)]), hollow(wall, UP))
+
+            def there(x, y, z):
+                u, v = c * x + s * y, c * y - s * x
+                d = deep(r - math.hypot(max(abs(u) - 15, 0), v), z, small)
+                return 0 < d < wall and z < 20, min(abs(d), abs(d - wall), abs(z - 20))
+
+            compare(body, [(draw.uniform(-30, 30), draw.uniform(-30, 30), draw.uniform(-1, 21 if k % 4 == 0 else 2 * small)) for k in range(500)], there, (turn, small, wall, r))
+        # A box with four round corners, and a pocket like it in a block that is open below.
+        def outline(x, y, big):
+            u, v = abs(x - 20) - 20 + big, abs(y - 15) - 15 + big
+            return big - math.hypot(max(u, 0), max(v, 0)) - min(max(u, v), 0)
+
+        for pocket, big, small, wall in (False, 5, 2, 1.5), (False, 8, 1, 3), (True, 5, 2, 1.5):
+            block = step("block", "new", box(-8, -8, 48, 38) if pocket else box(0, 0, 40, 30)) | {"from": -8 * pocket, "to": 20}
+            made = [block, step("pocket", "cut", box(0, 0, 40, 30)) | {"from": 0, "to": 21}][: 1 + pocket]
+            made += [edges("corners", "fillet", big, *(dict(type="through", point=[x, y, 9]) for x in (0, 40) for y in (0, 30))),
+                     edges("floor", "fillet", small, dict(type="through", point=[20, 0, 0])), hollow(wall, DOWN if pocket else UP)]
+            body = self.body(*made)
+
+            def there(x, y, z):
+                d = deep(outline(x, y, big), z, small)
+                if not pocket:
+                    return 0 < d < wall and z < 20, min(abs(d), abs(d - wall), abs(z - 20))
+                away = -d if z < 20 else math.hypot(max(-outline(x, y, big), 0), z - 20)
+                outer = min(x + 8, 48 - x, y + 8, 38 - y, 20 - z)
+                return min(outer, away, z + 8) > 0 and min(outer, away) < wall, min(abs(outer), abs(outer - wall), abs(away), abs(away - wall), abs(z + 8))
+
+            near = lambda: (draw.uniform(-wall, 2 * big), draw.uniform(-wall, 2 * big), draw.uniform(-wall, 2 * small + 1))
+            anywhere = lambda: (draw.uniform(-9, 49), draw.uniform(-9, 39), draw.uniform(-9, 21))
+            compare(body, [near() if k % 3 else anywhere() for k in range(500)], there, (pocket, big, small, wall))
+
+    def test_an_open_rounding_that_goes_around_a_corner(self):
+        """Nobody has said what is beside an open face that goes on smoothly, also where it does so in a ring."""
+        path = [dict(to=[15, -9]), dict(to=[15, 9], center=[15, 0], turn="left"), dict(to=[-15, 9]), dict(to=[-15, -9], center=[-15, 0], turn="left")]
+        cup = step("block", "new", dict(path=path)) | dict(to=20)
+        off = 9 - 3 + 3 * math.sqrt(0.5)
+        floor = dict(id="floor", type="fillet", needs=["block"], radius=3, edges=[dict(type="extreme", direction=DOWN)])
+        body = Body(steps.design(one(cup, floor, hollow(1, (0, -off, 9 - off)))))
+        self.assertEqual([body.side((x, -off + 0.4, 9 - off + 0.4)) for x in (14.8, 15.2)], [None, True])
+
     def test_steps_after_the_shell(self):
         """Posts in the hollow, cuts through a wall, blends of its edges, a mirror, and a second shell."""
         shell = hollow(2, UP)

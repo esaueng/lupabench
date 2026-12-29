@@ -345,7 +345,13 @@ def leaning(s):
 
 
 def touching(a, b):
-    """Does a cone only touch a plane or another cone, along one of its lines? So it is where a tangent outline leans."""
+    """Does a cone only touch a plane or another cone, along one of its lines? So it is where a tangent outline leans. Or does a ring only touch a
+    plane from inside, at one point? So it is where the rounding of a floor goes on around a corner."""
+    for ring, flat in (a, b), (b, a):
+        if ring.kind == "turned" and ring.shape[0] == "circle" and flat.kind == "plane" and abs(dot(ring.way, flat.way)) <= 1e-12:
+            _, (r, _), least = ring.shape
+            size = max(abs(c) for q in (ring.origin, flat.origin) for c in q) + r
+            return r > 0 and abs(abs(flat.far(ring.origin)) - r - least) <= 1e-13 * size
     if not leaning(a):
         a, b = b, a
     if not leaning(a) or not (b.kind == "plane" or leaning(b)):
