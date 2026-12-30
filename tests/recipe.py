@@ -1404,6 +1404,23 @@ class Shells(unittest.TestCase):
                         known += side is not None
             self.assertGreater(known, 0)
 
+    def test_how_far_a_part_of_a_turn_goes(self):
+        """At least as far as each of its points, also if it begins a little past a right angle, where the profile hardly counts, and not much farther."""
+        draw, solid = random.Random(1), recipe.solid
+        turns = [(90 + tiny, 120) for tiny in (5e-11, 5e-12, 1e-13, 0, -5e-11)] + [(0, 180), (0, 359.9999999), (-30, 200), (100, 460), (17, 18)]
+        profiles = [("circle", (20.0, 0.0), 5.0)], [("arc", (20.0, 5.0), (20.0, -5.0), (20.0, 0.0), 1), ("line", (20.0, -5.0), (20.0, 5.0))]
+        for (start, end), outer in itertools.product(turns, profiles):
+            sketch = dict(origin=(0.0, 0.0, 0.0), x=(1.0, 0.0, 0.0), y=(0.0, 1.0, 0.0), outer=outer, holes=[])
+            piece = solid.Revolution(sketch, dict(origin=(0.0, 0.0, 0.0), direction=(0.0, 1.0, 0.0)), math.radians(start), math.radians(end))
+            ways = [tuple(k * c for c in way) for way in (piece.out, piece.side, piece.along) for k in (1, -1)]
+            for way in ways + [solid.unit(tuple(draw.gauss(0, 1) for _ in range(3))) for _ in range(6)]:
+                most = solid.highest(piece, way)
+                spots = [solid.somewhere(part, k / 60)[0] for part in piece.sketch[0] for k in range(61)]
+                found = max(solid.dot(piece.place(q, piece.low + (piece.high - piece.low) * k / 60), way) for q in spots for k in range(61))
+                with self.subTest(turn=(start, end), outer=outer[0][0], way=way):
+                    self.assertLessEqual(found, most + 1e-14)
+                    self.assertLess(most, found + 0.1)
+
     def test_a_plane_that_almost_only_touches_a_ring(self):
         """If it cuts off a nanometre, the faces end much earlier than that. So it is not clear what is in the wall, however little it is."""
         def turned(high):

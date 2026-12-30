@@ -507,7 +507,7 @@ def highest(piece, way):
     size, best = math.hypot(x, y), -math.inf
     for part in piece.sketch[0]:
         spots = list(part[1:3]) if part[0] != "circle" else []
-        if part[0] != "line" and size > 1e-12:
+        if part[0] != "line" and size > 0:
             center = part[1] if part[0] == "circle" else part[3]
             r = part[2] if part[0] == "circle" else math.dist(part[1], center)
             w = x / size, y / size
