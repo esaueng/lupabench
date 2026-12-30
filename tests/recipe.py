@@ -1359,6 +1359,34 @@ class Shells(unittest.TestCase):
                     with self.subTest(size=(wide, deep, high), p=(x, y, z)):
                         self.assertIs(body.side((x, y, z)), 0 < d < wall and z < high)
 
+    def test_a_housing_that_leans(self):
+        """Walls that lean inward, then a rounding on the edges between them, and a hollow that is open below. The rounding is a cylinder along the edge."""
+        draw = random.Random(1)
+        for wide, deep, high, angle, big, wall in (100, 60, 26, 1.5, 8, 2.5), (70, 70, 40, 4, 6, 2), (240, 90, 30, 0.5, 15, 3):
+            sin, cos = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+            half = lambda size: size / 2 - high / 2 * sin / cos
+            middles = [[wide / 2 + a * half(wide), deep / 2 + b * half(deep), high / 2] for a in (1, -1) for b in (1, -1)]
+            walls = [extreme(*way) for way in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))]
+            block = step("block", "new", box(0, 0, wide, deep)) | dict(to=high)
+            lean = drafted("lean", angle, (0, 0, 0), UP, *walls)
+            made = edges("round", "fillet", big, *(dict(type="through", point=m) for m in middles)) | dict(needs=["lean"])
+            body, same, left = Body(steps.design(one(block, lean, made, hollow(wall, DOWN)))), sin * sin, 0
+            for k in range(600):
+                x, y = (draw.choice((0, end)) + draw.uniform(-1, 1) * big if k % 3 else draw.uniform(0, end) for end in (wide, deep))
+                z = draw.uniform(-0.1, 1.1) * high
+                # How deep it is below two walls that meet, and how far from the axis of the rounding.
+                a, b = (cos * (end / 2 - abs(c - end / 2)) - sin * z for c, end in ((x, wide), (y, deep)))
+                d, u, v = min(a, b), big - a, big - b
+                if u > same * v and v > same * u:
+                    d = big - math.sqrt((u * u + v * v - 2 * same * u * v) / (1 - same * same))
+                if min(abs(d), abs(d - wall), abs(z), abs(z - high), abs(z - high + wall)) > 1e-6:
+                    with self.subTest(size=(wide, deep, high), p=(x, y, z)):
+                        side = body.side((x, y, z))
+                        self.assertIn(side, (None, d > 0 and 0 < z < high and not (d > wall and z < high - wall)))
+                        left += side is None
+            # It is open only right beside the ends of a rounding.
+            self.assertEqual(left, 0)
+
     def test_two_cylinders_that_only_touch(self):
         """An upright one stands on a lying half one that is just as thick. If it goes down a little further, or is a little thicker, they have an edge
         in common, and then no wall may be in the wrong place."""

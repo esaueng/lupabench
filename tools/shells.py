@@ -854,10 +854,14 @@ class Skin:
                     # The two only touch here, so there is no way from one side to the other.
                     return False
                 way = unit(way)
-                tries = [q for k in (3, -3) for q in sheet.feet(at(p, (k * one.wide, way)))[:1]]
-                groups.append([[], [q for q in tries if self.on(sheet.surface, side, q)]])
-                if not groups[-1][1]:
+                # Right beside a corner of the face only a shorter step stays on it.
+                for size in (3, 1, 0.3, 0.1):
+                    tries = [q for k in (size, -size) for q in sheet.feet(at(p, (k * one.wide, way)))[:1]]
+                    if beside := [q for q in tries if self.on(sheet.surface, side, q)]:
+                        break
+                else:
                     return False
+                groups.append([[], beside])
         if not groups:
             return True
         here, rest, tried = groups[0][1], groups[1:], itertools.count()
