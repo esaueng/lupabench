@@ -60,6 +60,7 @@ Name every edit for which it was shown, whatever the kernels make of it. If two 
 A kernel that fails is never a reason to change a design. If fewer than two make the part, it has no answer yet, and the tool says so.
 
 A test point is at least 1/100,000 of the diagonal from the surface, and the judge asks for a mesh four times finer than the closest one. If a mistake is too small even for that, or changes nothing, the design is not settled.
+Only a dimension that is off gets another chance. A tenth of a slit of 0.1 mm cannot be seen in a part of 300 mm, but that slit is there and has a right answer. So if no point shows a tenth, the dimension is off by a half, or twice as large, and the tool names it when it settles the design.
 That is how two dimensions without any effect were found in the valve.
 
 **Test points come from the recipe checker and never from a kernel.** Each step has three pairs of its own, one point inside and one outside, spread over what the step makes. If a mistake gets past all of

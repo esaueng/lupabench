@@ -51,6 +51,9 @@ CLOSER, LEAST = (1, 4, 16), 1e-5
 FINENESS, FINER = 0.001, (1.0, 0.7, 0.4)
 # How a dimension is made wrong: by a tenth of a size, and by one where it counts something. The first of these that the limits allow.
 WRONG = "* 1.1", "* 0.9", "+ 1", "- 1"
+# A tenth of a small size can be too little for any test point, such as that of a slit of 0.1 mm in a part of 300 mm. Then the size is off by the first
+# of these that a test point shows. Such a part still has a right answer, and is one of the hard ones.
+FARTHER = "* 1.5", "* 0.5", "* 2"
 # What a kernel gets for one part, in seconds.
 PATIENCE = 300
 
@@ -102,19 +105,22 @@ def read(path):
 # Test points.
 
 
-def points(body, mistakes):
+def points(body, mistakes, farther=lambda what: ()):
     """A few points for each step, in pairs, one inside and one outside, and the mistakes that none of them shows. The pairs are spread over what
     the step makes, and more are added where a mistake would get past them. If all do, there may be something in the wrong part that should not
-    be there, such as a hole that an edit takes away. Then points come from its own steps. For a small mistake they are closer to the surface."""
-    out, missed, near = {}, [], {1: by_step(body)}
+    be there, such as a hole that an edit takes away. Then points come from its own steps. For a small mistake they are closer to the surface.
+    `farther` gives larger ones for a mistake that nothing shows, each with its name. The last thing returned is which of them was shown instead."""
+    out, missed, instead, near = {}, [], {}, {1: by_step(body)}
     for name, made in near[1].items():
         sure = [min(abs(body.value(p)) for p, _ in pair) for pair in made]
         clear = [pair for pair, far in zip(made, sure) if far >= 0.9 * max(sure)]
         chosen = [clear[k * len(clear) // PAIRS] for k in range(min(PAIRS, len(clear)))]
         out[name] = [point for pair in chosen for point in pair]
-    for what, other in mistakes:
+
+    def caught(other):
+        """Does a point show this mistake? If none does so far, one is added."""
         if any(shows(other, point) for some in out.values() for point in some):
-            continue
+            return True
         for mine, closer in itertools.product((True, False), CLOSER):
             if mine:
                 near[closer] = made = near.get(closer) or by_step(body, closer)
@@ -127,10 +133,17 @@ def points(body, mistakes):
             if max(sure, default=0) >= LEAST * math.dist(*body.span):
                 name, point = tell[sure.index(max(sure))]
                 out.setdefault(name, []).append(point)
-                break
+                return True
+        return False
+
+    for what, other in mistakes:
+        if caught(other):
+            continue
+        if (larger := next((change for change, far in farther(what) if caught(far)), None)) is not None:
+            instead[what] = larger
         else:
             missed.append(what)
-    return out, missed
+    return out, missed, instead
 
 
 def by_step(body, closer=1):
@@ -175,9 +188,9 @@ def without(history, name):
     return history | dict(features=out)
 
 
-def off(doc, name):
+def off(doc, name, changes=WRONG):
     """A design with a wrong dimension, or None if the limits allow no other."""
-    for change in WRONG:
+    for change in changes:
         planted = dict(id="planted", change={name: f"{name} {change}"})
         try:
             return design.history(design.edited(doc | dict(edits=[planted]), "planted"))
@@ -186,9 +199,10 @@ def off(doc, name):
     return None
 
 
-def mistakes(doc, k, chains=()):
+def mistakes(doc, k, chains=(), instead=None):
     """Histories that are not part k, by what is wrong with them: a step is left out, a dimension is off, an edit is not done, or another one
-    is."""
+    is. `instead` has the larger change for a dimension of which a tenth is too little."""
+    larger = {what: (change,) for what, change in (instead or {}).items()}
     parts, edits = [history for history, _ in forms(doc, chains)], names(doc, chains)
     here = [(f"without step {f['name']}", without(parts[k], f["name"])) for f in parts[k]["features"][1:]]
     if k:
@@ -196,7 +210,7 @@ def mistakes(doc, k, chains=()):
         before = parts[edits.index(edits[k].rpartition("--")[0] or None)]["features"]
         here = [one for one, f in zip(here, parts[k]["features"][1:]) if f not in before]
     else:
-        here += [(f"{name} is off", made) for name in doc["dimensions"] if (made := off(doc, name))]
+        here += [(what, made) for name in doc["dimensions"] if (made := off(doc, name, larger.get(what := f"{name} is off", WRONG)))]
     here += [(f"the part of {other['id']}", other) for j, other in enumerate(parts) if j != k]
     return [(what, made) for what, made in here if made["features"] != parts[k]["features"]]
 
@@ -225,10 +239,20 @@ def supported(path, k, first=0):
             planted.append((what, recipe.Body(named(made), like)))
         except (blends.Impossible, ValueError):
             impossible.append(what)
-    given, missed = points(body, planted)
+
+    def farther(what):
+        """The same dimension off by more, as long as such a part is possible."""
+        for name, change in ((name, change) for name in doc["dimensions"] if what == f"{name} is off" for change in FARTHER):
+            if made := off(doc, name, (change,)):
+                try:
+                    yield change, recipe.Body(named(made), like)
+                except (blends.Impossible, ValueError):
+                    pass
+
+    given, missed, instead = points(body, planted, farther)
     # Without those that are closer, for the comparison of two kernels. It says itself how fine the meshes are.
     pairs = {feature["name"]: given[feature["name"]][: 2 * PAIRS] for feature in history["features"]}
-    return dict(points=given, clearance=clearance(body, given), missed=missed, planted=len(planted), impossible=impossible,
+    return dict(points=given, clearance=clearance(body, given), missed=missed, planted=len(planted), impossible=impossible, instead=instead,
                 pairs=dict(points=pairs, clearance=clearance(body, pairs)))
 
 
@@ -239,7 +263,8 @@ def together(shares):
         mine = points.setdefault(name, [])
         mine += [point for point in some if point not in mine]
     out = {name: sum((share[name] for share in shares[1:]), shares[0][name]) for name in ("missed", "planted", "impossible")}
-    return out | dict(points=points, clearance=min(share["clearance"] for share in shares), pairs=shares[0]["pairs"])
+    instead = {what: change for share in shares for what, change in share["instead"].items()}
+    return out | dict(points=points, instead=instead, clearance=min(share["clearance"] for share in shares), pairs=shares[0]["pairs"])
 
 
 # Kernels and the judge.
@@ -409,19 +434,20 @@ def settle(options, paths):
             history=digest(history), evidence="agreed", kernels={}, points=found["points"])
         trials.setdefault(two, []).append((name, history, numbers | found["pairs"]))
     with tempfile.TemporaryDirectory(dir=options.work) as folder:
-        judge(options, Path(folder), docs, kernels, own, answers, trials, {history["id"]: found["impossible"] for (_, _, history, _), found in zip(parts, support)})
+        judge(options, Path(folder), docs, kernels, own, answers, trials, {history["id"]: found for (_, _, history, _), found in zip(parts, support)})
     for (path, _, history, _), found in zip(parts, support):
         answers[path]["parts"][history["id"]] = signed(answers[path]["parts"][history["id"]])
-        print(f"{history['id']}: {found['planted'] + len(found['impossible'])} mistakes planted, {len(found['impossible'])} make no part")
+        print(f"{history['id']}: {found['planted'] + len(found['impossible'])} mistakes planted, {len(found['impossible'])} make no part"
+              + (f", and {len(found['instead'])} sizes are off by more than a tenth: {', '.join(found['instead'])}" if found["instead"] else ""))
     for path, asked in docs.items():
         both = old[path] | answers[path]["parts"]
         answers[path]["parts"] = {name: both[name] for history, _ in forms(*asked) if (name := history["id"])}
     return answers
 
 
-def judge(options, folder, docs, kernels, own, answers, trials, impossible):
-    """Each part against that of the other kernel, then what every kernel makes, by steps and by faces, and at last the mistakes. `impossible`
-    has those of each part that ask for something that no kernel can make, and `own` the name of each kernel without its version."""
+def judge(options, folder, docs, kernels, own, answers, trials, support):
+    """Each part against that of the other kernel, then what every kernel makes, by steps and by faces, and at last the mistakes. `support` is what the
+    recipe checker says of each part, such as which mistakes ask for something that no kernel can make, and `own` the name of each kernel without its version."""
     pairs = {name: two for two, some in trials.items() for name, _, _ in some}
     for k, ((one, other), left) in enumerate(trials.items()):
         for finer in FINER:
@@ -466,9 +492,9 @@ def judge(options, folder, docs, kernels, own, answers, trials, impossible):
     plans.mkdir()
     for path, k, history, _ in asked:
         answer, (doc, chains) = answers[path]["parts"][history["id"]], docs[path]
-        for i, (what, made) in enumerate(mistakes(doc, k, chains)):
+        for i, (what, made) in enumerate(mistakes(doc, k, chains, support[history["id"]]["instead"])):
             name = f"{history['id']}--{i}"
-            said[name] = what, what in impossible[history["id"]]
+            said[name] = what, what in support[history["id"]]["impossible"]
             (plans / f"{name}.json").write_bytes(encode(made))
             left.append((name, case(history | dict(id=name), answer)))
     # One kernel makes them all. What it cannot make goes to the next one, unless it is impossible.
