@@ -234,16 +234,24 @@ def merged(surfaces, fine):
 def layered(old, new, most):
     """Keep faces apart that are to count as one, if they are farther from each other than rounding explains. That stays well below `most`, which
     is half of what a body calls `sure`. So any two in one layer are closer than that."""
-    layers = old.layers or [Surface(old.kind, old.origin, old.way, old.shape, *old.boxes)]
+    layers = old.layers or [alone(old)]
     for one in new.layers or [new]:
-        spots = [q for box in one.boxes for q in itertools.product(*zip(*box))]
+        # That of a loft knows its distance only close to it.
+        spots = one.spots() if one.kind == "ruled" else [q for box in one.boxes for q in itertools.product(*zip(*box))]
         for layer in layers:
             if all(min(abs(layer.far(q) - one.far(q)), abs(layer.far(q) + one.far(q))) <= most for q in spots):
                 layer.boxes += one.boxes
                 break
         else:
-            layers.append(Surface(one.kind, one.origin, one.way, one.shape, *one.boxes))
+            layers.append(alone(one))
     old.layers = layers
+
+
+def alone(surface):
+    """The same surface, with a list of its own for more boxes."""
+    out = copy.copy(surface)
+    out.boxes, out.layers = list(surface.boxes), []
+    return out
 
 
 class Along:

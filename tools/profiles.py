@@ -708,8 +708,10 @@ class Ruled(blends.Surface):
             way, far = self.slope(motion.back(p))
             return motion.way(way), far
 
-        return Ruled(lambda p: self.look(motion.back(p)), None, [motion.point(q) for q in self.marks], *map(motion.box, self.boxes),
-                     slope=self.slope and slope)
+        out = Ruled(lambda p: self.look(motion.back(p)), None, [motion.point(q) for q in self.marks], *map(motion.box, self.boxes),
+                    slope=self.slope and slope)
+        out.layers = [one.moved(motion) for one in self.layers]
+        return out
 
 
 class Layer:

@@ -2562,6 +2562,34 @@ class Lofts(Slow):
         low, high = recipe.volume(Body(steps.design(one(TWISTED))))
         self.assertTrue(low < 20 / 6 * (400 + 4 * 200 + 400) < high < 1.05 * low)
 
+    def test_two_faces_on_one_curved_side(self):
+        """Two parts that are joined along one, by themselves and with a copy, before a step that looks at the faces."""
+        halves = [([(-10, -10), (0, -10), (0, 10), (-10, 10)], [(-10, -10), (2, -10), (-2, 10), (-10, 10)]),
+                  ([(0, -10), (10, -10), (10, 10), (0, 10)], [(2, -10), (10, -10), (10, 10), (-2, 10)])]
+        for x in 0, 90000:
+            low, high = ([path(*((x + a, b) for a, b in half[k])) for half in halves] for k in (0, 1))
+            made = [lofted(name, operation, sketch(first), sketch(last, (0, 0, 20)), needs=needs)
+                    for name, operation, first, last, needs in zip(("left", "right"), ("new", "join"), low, high, ((), ("left",)))]
+            mirror = dict(id="other", type="mirror", of="body", plane=dict(point=[x + 10, 0, 0], normal=[1, 0, 0]))
+            for copies in [], [mirror]:
+                with self.subTest(x=x, copies=len(copies)):
+                    body = Body(steps.design(one(*made, *copies, hollow(1) | dict(needs=["right"]))))
+                    self.assertIsNone(body.side((x, 0, 10)))
+                    round_ = edges("round", "fillet", 2, dict(type="through", point=[x - 10, 0, 20])) | dict(needs=["right"])
+                    body = Body(steps.design(one(*made, *copies, round_)))
+                    self.assertEqual([body.side((x + a, 0, z)) for a, z in ((-9.8, 19.8), (-9.8, 10))], [False, True])
+
+    def test_a_slit_with_curved_sides(self):
+        """It ends an edge too, however thin it is."""
+        block = step("block", "new", box(-10, -10, 10, 10)) | dict(to=20)
+        for thin in 2e-13, 2e-12, 1e-11, 1e-9:
+            low, high = [(0, -11), (thin, -11), (thin, 11), (0, 11)], [(2, -11), (2 + thin, -11), (-2 + thin, 11), (-2, 11)]
+            slit = lofted("slit", "cut", sketch(path(*low), (0, 0, -1)), sketch(path(*high), (0, 0, 21)), needs=["block"])
+            with self.subTest(thin=thin):
+                body = Body(steps.design(one(block, slit, edges("round", "fillet", 2, dict(type="through", point=[-5, -10, 20])))))
+                self.assertIn(body.side((-5, -9.8, 19.8)), (None, False))
+                self.assertIn(body.side((6, -9.8, 19.8)), (None, True))
+
     def test_sections_that_are_not_parallel(self):
         c, s = math.cos(0.3), math.sin(0.3)
 
