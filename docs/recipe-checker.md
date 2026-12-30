@@ -198,7 +198,7 @@ the checker looks at up to 60 more along it, at fixed random shares of its lengt
 `steps` counts them: `shown`, `gone` when a later step took the place away, `small` when there is no room for two points, and `undecided`. Only what shows gives witnesses.
 
 **The distance from the surface** is 1/2000 of the diagonal of the part, straight across the surface. Where there is no room it is halved, up to three times. A place keeps at least 3.7 times that distance from every edge
-of its step. `clearance` is what the checker is sure of for the closest point. For the examples it is 0.06 to 0.08 mm.
+of its step. Only on a loft and a sweep can it be closer to an edge that a corner of the outline makes. `clearance` is what the checker is sure of for the closest point. For the examples it is 0.06 to 0.08 mm.
 
 It ends with 2 if a place is not decided, or if a step shows nowhere. With `--history` it also writes `wrong`, the points that this history has on the other side, and ends with 1 if there are any.
 
