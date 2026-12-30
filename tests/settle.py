@@ -38,6 +38,15 @@ POST = {
     "edits": [{"id": "taller", "change": {"tall": "tall + 6"}, "direct": [
         {"type": "move_faces", "faces": [{"type": "extreme", "direction": [0, 0, 1]}], "to": [0, 0, "tall"]}]}],
 }
+
+
+def lip_post(size):
+    """The same with a low lip along half of one side."""
+    corners = [0, 0], ["wide", 0], ["wide", 12], [9, 12], [9, "12 + lip"], [0, "12 + lip"]
+    post = POST["steps"][0] | dict(sketch=POST["steps"][0]["sketch"] | dict(regions=[dict(outer=dict(path=[dict(to=corner) for corner in corners]))]))
+    return POST | dict(dimensions=POST["dimensions"] | dict(lip=dict(value=size, min=size / 4, max=4 * size)), steps=[post], edits=[])
+
+
 # A kernel with another name that passes everything on to the toy. `spoil` changes its answer.
 STAND_IN = """
 import json, subprocess, sys
@@ -357,7 +366,7 @@ class Points(unittest.TestCase):
                         planted.append((what, self.body(made)))
                     except ValueError:
                         continue
-                found, missed = settle.points(body, planted)
+                found, missed, _ = settle.points(body, planted)
                 self.assertGreater(len(planted), 20 if k == 0 else 4)
                 self.assertEqual(missed, [])
                 self.assertLessEqual({f["name"] for f in history["features"]}, set(found))
@@ -370,7 +379,7 @@ class Points(unittest.TestCase):
         doc = DOCS["clevis"]
         k = next(k for k, edit in enumerate(doc["edits"], 1) if edit.get("remove") == ["oil"])
         history, before = list(settle.forms(doc))[k][0], design.history(doc)
-        found, missed = settle.points(self.body(history), [("before", self.body(before))])
+        found, missed, _ = settle.points(self.body(history), [("before", self.body(before))])
         self.assertEqual(missed, [])
         self.assertTrue(all(inside for _, inside in found["oil"]))
         self.assertNotIn("oil", [f["name"] for f in history["features"]])
@@ -379,6 +388,35 @@ class Points(unittest.TestCase):
         body, doc = self.body(design.history(DOCS["clevis"])), copy.deepcopy(DOCS["clevis"])
         doc["dimensions"]["oil"]["value"] += 1e-5
         self.assertEqual(settle.points(body, [("a hair", self.body(design.history(doc)))])[1], ["a hair"])
+
+    def test_a_small_size_is_off_by_more(self):
+        """A tenth of a lip of 0.01 mm is too little for any point in a part of 55 mm. Half of it more is enough, and the points show that."""
+        doc = lip_post(0.01)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "post.json"
+            path.write_text(json.dumps(doc))
+            found = settle.supported(path, 0)
+            self.assertEqual((found["missed"], found["instead"]), ([], {"lip is off": "* 1.5"}))
+            body = self.body(design.history(doc))
+            wrong = dict(settle.mistakes(doc, 0, (), found["instead"]))
+            self.assertEqual([*wrong], [what for what, _ in settle.mistakes(doc, 0)])
+            for what, made in wrong.items():
+                self.assertTrue(any(settle.shows(self.body(made), point) for some in found["points"].values() for point in some), what)
+            self.assertEqual(wrong["lip is off"], design.history(lip_post(0.015) | dict(id="post--planted")))
+            self.assertGreater(settle.clearance(body, found["points"]), 0)
+            # What a tenth shows stays a tenth, and nothing helps a size that no part shows.
+            path.write_text(json.dumps(lip_post(0.2)))
+            self.assertEqual(settle.supported(path, 0)["instead"], {})
+            path.write_text(json.dumps(lip_post(1e-5)))
+            self.assertEqual(settle.supported(path, 0)["missed"], ["lip is off"])
+
+    def test_the_first_larger_mistake_that_is_possible(self):
+        """Where half as much again is beyond the limits, it is half as much."""
+        doc = lip_post(0.01) | dict(limits=["wide < tall", "lip <= 0.012"])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "post.json"
+            path.write_text(json.dumps(doc))
+            self.assertEqual(settle.supported(path, 0)["instead"], {"lip is off": "* 0.5"})
 
     def test_mistakes_that_are_shared_out(self):
         """Each share finds points for its own, and together they show what one alone would."""
@@ -436,7 +474,8 @@ class Points(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
             trials = {("a", "b"): [(name, design.history(POST), part) for name, part in parts.items()]}
             settle.judge(SimpleNamespace(same_forms=same_forms), Path(folder), {Path("post.json"): (POST, ())}, {name: name for name in kernels},
-                         own or {name: name for name in kernels}, {Path("post.json"): dict(parts=parts)}, trials, {name: impossible for name in names})
+                         own or {name: name for name in kernels}, {Path("post.json"): dict(parts=parts)}, trials,
+                         {name: dict(impossible=impossible, instead={}) for name in names})
         return [count for name, count in counts if name.startswith("mistakes")]
 
     def test_every_test_point_counts(self):
@@ -627,6 +666,14 @@ class Settling(unittest.TestCase):
         status, text = self.settled(self.kernel("one"), self.kernel("two"))
         self.assertEqual(status, 1, text)
         self.assertIn("no test point shows that it is another part if far is off", text)
+
+    def test_a_lip_that_is_too_low_for_a_tenth(self):
+        """The judge sees the larger mistake, and calls it another part."""
+        self.path.write_text(json.dumps(lip_post(0.01)))
+        status, text = self.settled(self.kernel("one"), self.kernel("two"))
+        self.assertEqual(status, 0, text)
+        self.assertIn("1 sizes are off by more than a tenth: lip is off", text)
+        self.assertEqual(settle.checked(self.path), [])
 
     def test_two_kernels_with_the_same_mistake(self):
         """They agree, and the points of the recipe checker do not."""
