@@ -1488,7 +1488,7 @@ class Core:
                 if on is False:
                     continue
                 found = on and self.depth_at(sheet, side, foot)
-                if found is None or found and depth - far < 4 * skin.step and self.joined(sheet, foot):
+                if found is None or found and depth - far < 4 * skin.step and not self.certain(sheet, side, foot, depth - far):
                     doubt = True
                 elif found:
                     seen = self.reaches(p, [sheet], foot)
@@ -1498,10 +1498,24 @@ class Core:
                     doubt = doubt or seen is None
         return None if doubt else False
 
-    def joined(self, sheet, foot):
-        """Is another face so close that it may be the one that counts here?"""
-        near = 2 * self.skin.step
-        return any(s is not sheet and s.gap(foot) <= near and abs(s.surface.far(foot)) <= near for s in self.skin.sheets)
+    def certain(self, sheet, side, foot, left):
+        """Close to the inner side of a wall: does it start at this point of a face, and not at another face right beside it? With `left` still to go, it
+        makes no difference if they are as good as one here and the walls of both are as thick."""
+        skin, way = self.skin, normal(sheet.surface, foot)
+        near = [s for s in skin.sheets if s is not sheet and s.gap(foot) <= 2 * skin.step and abs(s.surface.far(foot)) <= 2 * skin.step]
+        if not near:
+            return True
+        # Whatever is between these two is less than half as far away as any face that is not looked at below.
+        if [skin.body.inside(at(foot, (k * side * 50 * skin.fine, way))) for k in (1, -1)] != [True, False]:
+            return False
+        for other in near:
+            if abs(other.surface.far(foot)) <= 100 * skin.fine:
+                turn = dot(way, normal(other.surface, foot))
+                if abs(turn) < math.cos(blends.SMOOTH) or left <= 100 * skin.fine:
+                    return False
+                if self.depth_at(other, side if turn > 0 else -side, foot) != self.size:
+                    return False
+        return True
 
     def seen(self, p, foot):
         """Is there no open face between a point and the nearest one on a face?"""
