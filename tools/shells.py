@@ -936,7 +936,16 @@ class Skin:
         if size <= 10 * self.fine:
             return True
         curve = Curve(Along(p, unit(minus(q, p))), (0.0, 0.0), 0.0, size)
-        seen = [self.body.inside(curve.place(t)) for t, _ in self.halfway(curve)]
+        seen = []
+        for t, wide in self.halfway(curve):
+            spot = curve.place(t)
+            inside = self.body.inside(spot)
+            if not inside and wide <= 10 * self.step:
+                # An end on a curved side of a loft is not exact, and so the way can go on along its surface. In a slit it is outside.
+                if abs(self.body.value(spot)) <= self.fine:
+                    continue
+                inside = None
+            seen.append(inside)
         return False if False in seen else None if None in seen else True
 
     # Which faces does a shell name?
