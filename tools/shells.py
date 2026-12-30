@@ -263,6 +263,8 @@ class Skin:
         self.fine = self.edges.fine
         # How far beside a face to look which side of it is inside.
         self.step = 1000 * self.fine
+        # Between two surfaces that are closer to each other than this, such as those of a very thin slit, it cannot look. Then nothing is known.
+        self.thin = self.edges.blurred or self.close(10 * self.step)
         self.sheets = [Sheet(s) for s in self.edges.surfaces]
         self.sheet = {id(sheet.surface): sheet for sheet in self.sheets}
         # Where more than two faces meet along a line.
@@ -286,6 +288,14 @@ class Skin:
         # What lies all in a place that the body does not decide says nothing more.
         self.odd = [seam for seam in self.odd if not all(map(self.dark, [seam.curve.place(seam.middle())] + seam.points()))]
         self.shown = [one for one in self.crosses if not all(map(self.dark, one.spots))]
+
+    def close(self, room):
+        """Are two surfaces of the same kind nearly the same, where both have faces?"""
+        for a, b in itertools.combinations(self.edges.surfaces, 2):
+            if a.kind == b.kind != "ruled" and a.degree == b.degree and abs(a.far(b.origin if b.kind == "plane" else b.spots()[0])) <= room:
+                if all(abs(a.far(p)) <= room for p in b.spots()) and any(solid.meet(solid.grown(x, room), y) for x in a.boxes for y in b.boxes):
+                    return True
+        return False
 
     def dark(self, p, least=0.0):
         """Is a point this deep in a place that the body does not decide?"""
@@ -854,10 +864,14 @@ class Skin:
                     # The two only touch here, so there is no way from one side to the other.
                     return False
                 way = unit(way)
-                tries = [q for k in (3, -3) for q in sheet.feet(at(p, (k * one.wide, way)))[:1]]
-                groups.append([[], [q for q in tries if self.on(sheet.surface, side, q)]])
-                if not groups[-1][1]:
+                # Right beside a corner of the face only a shorter step stays on it.
+                for size in (3, 1, 0.3, 0.1):
+                    tries = [q for k in (size, -size) for q in sheet.feet(at(p, (k * one.wide, way)))[:1]]
+                    if beside := [q for q in tries if self.on(sheet.surface, side, q)]:
+                        break
+                else:
                     return False
+                groups.append([[], beside])
         if not groups:
             return True
         here, rest, tried = groups[0][1], groups[1:], itertools.count()
@@ -873,10 +887,10 @@ class Skin:
         return True
 
     def linked(self, sheet, side, p, q):
-        """Does a way on the face lead from one point of a surface to another? It goes straight, or round the axis and then
+        """Does a way on the face lead from one point of a surface to another for certain? It goes straight, or round the axis and then
         along."""
-        surface = sheet.surface
-        if math.dist(p, q) <= 10 * self.step:
+        surface, same = sheet.surface, 10 * self.fine
+        if math.dist(p, q) <= same:
             return True
         if surface.kind == "plane":
             way, size = minus(q, p), math.dist(p, q)
@@ -889,10 +903,9 @@ class Skin:
             low, high = (s, s + (t - s) % TURN) if turn == 0 else (t, t + (s - t) % TURN)
             corner = see.place(first, t if first is a else s)
             goal = q if first is a else p
-            if first[0] <= self.step or (high - low) * first[0] > self.step and not self.open_way(
-                    sheet, side, Curve(see, first, low, high)):
+            if first[0] <= self.step or (high - low) * first[0] > same and not self.open_way(sheet, side, Curve(see, first, low, high)):
                 continue
-            if math.dist(corner, goal) <= 10 * self.step:
+            if math.dist(corner, goal) <= same:
                 return True
             if surface.shape[0] == "line":
                 straight = Along(corner, unit(minus(goal, corner)))
@@ -909,10 +922,12 @@ class Skin:
         return False
 
     def open_way(self, sheet, side, curve):
-        return all(self.on(sheet.surface, side, curve.place(t)) for t in self.halfway(curve, sheet))
+        """Is all of a line or an arc on the face? Not if it goes through two surfaces so close to each other that `on` looks past them."""
+        size, spots = curve.spot[0] if curve.round else 1, self.halfway(curve, sheet)
+        return all(wide * size > 10 * self.step and self.on(sheet.surface, side, curve.place(t)) for t, wide in spots)
 
     def halfway(self, curve, but=None):
-        """Points of a line or an arc between the places where it goes through any surface."""
+        """Points of a line or an arc between the places where it goes through any surface, and how far these are apart."""
         marks, turns = [curve.low, curve.high], (-TURN, 0, TURN) if curve.round else (0,)
         limits = Seam(curve, curve.low, curve.high, (), 0).box()
         for s in self.sheets:
@@ -922,16 +937,25 @@ class Skin:
                     found = [t + turn for t in curve.through(s.surface) for turn in turns]
                     marks += [t for t in found if curve.low < t < curve.high]
         marks.sort()
-        short = 10 * self.step / (curve.spot[0] if curve.round else 1)
-        return [(a + b) / 2 for a, b in zip(marks, marks[1:]) if b - a > short]
+        same = 10 * self.fine / (curve.spot[0] if curve.round else 1)
+        return [((a + b) / 2, b - a) for a, b in zip(marks, marks[1:]) if b - a > same]
 
     def clear(self, p, q):
         """Is all of a straight way inside?"""
         size = math.dist(p, q)
-        if size <= 10 * self.step:
+        if size <= 10 * self.fine:
             return True
         curve = Curve(Along(p, unit(minus(q, p))), (0.0, 0.0), 0.0, size)
-        seen = [self.body.inside(curve.place(t)) for t in self.halfway(curve)]
+        seen = []
+        for t, wide in self.halfway(curve):
+            spot = curve.place(t)
+            inside = self.body.inside(spot)
+            if not inside and wide <= 10 * self.step:
+                # An end on a curved side of a loft is not exact, and so the way can go on along its surface. In a slit it is outside.
+                if abs(self.body.value(spot)) <= self.fine:
+                    continue
+                inside = None
+            seen.append(inside)
         return False if False in seen else None if None in seen else True
 
     # Which faces does a shell name?
@@ -1031,6 +1055,8 @@ class Skin:
 
     def named(self, selectors):
         """The faces that are open for certain, and those that may be."""
+        if self.thin and selectors:
+            return [], self.all_faces()
         sure, maybe = [], []
         for selector in selectors:
             if selector["type"] == "through":
@@ -1641,8 +1667,8 @@ class Shell:
             return
         self.skin = Skin(body)
         self.skin.dims = [Dim(zone, self.size) for zone in self.skin.zones]
-        if not self.skin.sheets:
-            # The body itself is not decided anywhere.
+        if self.skin.thin or not self.skin.sheets:
+            # The body itself is not decided anywhere, or has walls or slits that are too thin.
             self.cores, self.zones = [], [self.everywhere()]
             return
         sure, maybe = self.skin.named(step["open"])

@@ -7,6 +7,7 @@ cannot be decided. See docs/recipe-checker.md."""
 
 from collections import namedtuple
 import copy
+import itertools
 import math
 
 import solid
@@ -91,10 +92,11 @@ def tangent(profile, p):
 
 class Surface:
     """A plane, a ball, or a profile that is turned about an axis: a line for a cylinder or a cone, and a
-    circle for a ring. It keeps the boxes of all faces that lie on it."""
+    circle for a ring. It keeps the boxes of all faces that lie on it. If some of these are farther apart than rounding explains, but too
+    close to tell which one a point is on, it has `layers`: a surface for each place, with the boxes of the faces there."""
 
     def __init__(self, kind, origin, way=None, shape=None, *boxes):
-        self.kind, self.origin, self.way, self.shape, self.boxes = kind, origin, way, shape, list(boxes)
+        self.kind, self.origin, self.way, self.shape, self.boxes, self.layers = kind, origin, way, shape, list(boxes), []
 
     def far(self, p):
         """How far the point is from the surface, with a sign for its side."""
@@ -122,8 +124,9 @@ class Surface:
         return (out + (h - a[1]) ** 2 + a[0] ** 2 - b**2) ** 2 - 4 * a[0] ** 2 * out
 
     def moved(self, motion):
-        return Surface(self.kind, motion.point(self.origin), self.way and motion.way(self.way), self.shape,
-                       *map(motion.box, self.boxes))
+        out = Surface(self.kind, motion.point(self.origin), self.way and motion.way(self.way), self.shape, *map(motion.box, self.boxes))
+        out.layers = [one.moved(motion) for one in self.layers]
+        return out
 
     @property
     def degree(self):
@@ -220,10 +223,34 @@ def merged(surfaces, fine):
         kind, degree, spots = new.kind, new.degree, new.spots()
         for old in out:
             if old.kind == kind and old.degree == degree and all(abs(old.far(p)) <= fine for p in spots):
+                layered(old, new, fine / 20)
                 old.boxes += new.boxes
                 break
         else:
             out.append(new)
+    return out
+
+
+def layered(old, new, most):
+    """Keep faces apart that are to count as one, if they are farther from each other than rounding explains. That stays well below `most`, which
+    is half of what a body calls `sure`. So any two in one layer are closer than that."""
+    layers = old.layers or [alone(old)]
+    for one in new.layers or [new]:
+        # That of a loft knows its distance only close to it.
+        spots = one.spots() if one.kind == "ruled" else [q for box in one.boxes for q in itertools.product(*zip(*box))]
+        for layer in layers:
+            if all(min(abs(layer.far(q) - one.far(q)), abs(layer.far(q) + one.far(q))) <= most for q in spots):
+                layer.boxes += one.boxes
+                break
+        else:
+            layers.append(alone(one))
+    old.layers = layers
+
+
+def alone(surface):
+    """The same surface, with a list of its own for more boxes."""
+    out = copy.copy(surface)
+    out.boxes, out.layers = list(surface.boxes), []
     return out
 
 
@@ -544,6 +571,9 @@ class Edges:
     def __init__(self, body, within=None):
         self.body, self.fine, self.within = body, 10 * body.sure, within
         self.surfaces = merged([s for piece in body.pieces() for s in faces(piece)], self.fine)
+        # Is there a slit so thin that its two sides count as one? Then all of this is wrong beside it.
+        self.blurred = any(solid.meet(solid.grown(x, self.fine), y) for s in self.surfaces for a, b in itertools.combinations(s.layers, 2)
+                           for x in a.boxes for y in b.boxes)
         # `unclear` is those of `others` that may meet in a line all the same.
         self.known, self.others, self.unclear = [], [], []
         # The pairs that are seen in one view, and the parts of all curves between the places where something may change.
@@ -1027,7 +1057,7 @@ class Blend:
         self.fine = edges.fine
         # At most this far from both faces does a blend change anything.
         anywhere = [Everywhere(edges.surfaces, 3 * self.size)] + grown(body.zones(), 3 * self.size)
-        if min(self.size, *map(slit, body.pieces())) < TINY * self.fine:
+        if edges.blurred or min(self.size, *map(slit, body.pieces())) < TINY * self.fine:
             # The steps with which the edges are felt out would be as large as the blend or the slit.
             self.zones = anywhere
             return

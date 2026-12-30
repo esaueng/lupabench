@@ -508,7 +508,10 @@ class Draft:
             for piece in made if isinstance(made, list) else ():
                 if getattr(piece, "gone", False):
                     raise Impossible("nothing is left of a face")
-        self.compare(skin, shells.Skin(out))
+        new = shells.Skin(out)
+        if new.thin:
+            raise Unsaid("two surfaces are too close to each other")
+        self.compare(skin, new)
         self.told_apart(out)
 
     def blended(self, body, skin):
