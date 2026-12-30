@@ -193,11 +193,12 @@ A mistake in one step can leave most of the part as it was. So for each step the
 | Extrusion up to a face | On the outline near the start, halfway and near the end. On the end itself, and where the same lines next enter or leave the part |
 
 Each place comes from the meaning of the step, and not from the functions that decide points. One exception is an open face of a shell, where the search for the wall beside it asks the part. For a loft and a sweep, a place is worked out point by point. For a fillet, a ball goes step by step to where it touches both faces, also on a crease. Then the whole part decides whether the place is still there.
-**A round edge or a revolution has only a few places all around**, and a later step can cut away every one of them: all four of a chamfered blank lie in gaps when 16 teeth are cut around it. If none of a fillet, a chamfer or a revolution shows, the checker looks at up to 60 more along it, at fixed random shares of its length. Equal steps could all meet the same part of a pattern. There a place only counts if the part would be another one without the step. A ring that is cut off again leaves the face it stood on, and that says nothing about the ring.
+**A round edge or a revolution has only a few places all around**, and a later step can cut away every one of them: all four of a chamfered blank lie in gaps when 16 teeth are cut around it. **A cut can be much longer than what there is to cut**, such as a gap that narrows to a point between two teeth of a bevel gear, and then its usual places lie in the open. If none of a fillet, a chamfer, a revolution, a loft or a sweep shows,
+the checker looks at up to 60 more along it, at fixed random shares of its length, and on each side of a loft or a sweep at up to 240. It does the same for their copies. Equal steps could all meet the same part of a pattern. There a place only counts if the part would be another one without the step. A ring that is cut off again leaves the face it stood on, and that says nothing about the ring.
 `steps` counts them: `shown`, `gone` when a later step took the place away, `small` when there is no room for two points, and `undecided`. Only what shows gives witnesses.
 
 **The distance from the surface** is 1/2000 of the diagonal of the part, straight across the surface. Where there is no room it is halved, up to three times. A place keeps at least 3.7 times that distance from every edge
-of its step. `clearance` is what the checker is sure of for the closest point. For the examples it is 0.06 to 0.08 mm.
+of its step. Only on a loft and a sweep can it be closer to an edge that a corner of the outline makes. `clearance` is what the checker is sure of for the closest point. For the examples it is 0.06 to 0.08 mm.
 
 It ends with 2 if a place is not decided, or if a step shows nowhere. With `--history` it also writes `wrong`, the points that this history has on the other side, and ends with 1 if there are any.
 

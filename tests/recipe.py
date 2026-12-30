@@ -3454,6 +3454,32 @@ class Landmarks(unittest.TestCase):
                 with patch.object(landmarks, "ELSEWHERE", None):
                     self.assertGreater(landmarks.landmarks(Body(plain))["steps"]["rim"]["shown"], 0)
 
+    def test_a_long_cut_that_meets_the_part_in_one_place(self):
+        """A gap that narrows to a point, as between the teeth of a bevel gear, and a channel along a route. Where their few usual places are there is
+        nothing to cut. The same goes for their copies around the part."""
+        rim = extruded("block", "new", ring(0, 0, 40), 0, 6, holes=[ring(0, 0, 34)])
+        side = lambda x, half, way=1: dict(frame=dict(origin=[x, 0, 0], x=[0, way, 0], y=[0, 0, 1]), regions=[dict(outer=box(-half, -20, half, 20))])
+        gaps = dict(to_a_point=lofted("gap", "cut", side(32, 3, -1), dict(point=[0, 0, 0]), needs=["block"]),
+                    loft=lofted("gap", "cut", side(0, 1), side(32, 3), needs=["block"]),
+                    sweep=swept("gap", "cut", box(-1.5, -20, 1.5, 20), [(0, 0, 0), (32, 0, 0)], [0, 0, 0], [0, 1, 0], [0, 0, 1], needs=["block"]))
+        around = dict(id="gaps", type="circular_pattern", of=["gap"], angle=45, count=8, axis=dict(point=[0, 0, 0], direction=[0, 0, 1]))
+        for kind, gap in gaps.items():
+            with self.subTest(kind):
+                asked = steps.design(one(rim, gap, around))
+                with patch.object(landmarks, "ALONG", {}):
+                    few = landmarks.landmarks(Body(asked))["steps"]
+                self.assertEqual([few[name]["shown"] for name in ("gap", "gaps")], [0, 0])
+                found = landmarks.landmarks(Body(asked))
+                self.assertGreaterEqual(found["steps"]["gap"]["shown"], 2)
+                # On each copy, but no more there than usual.
+                self.assertIn(found["steps"]["gaps"]["shown"], range(7, 7 * 2 * landmarks.ENOUGH + 1))
+                self.assertEqual(landmarks.wrong(found["witnesses"], Body(asked)), [])
+                for rest in one(rim), one(rim, gap):
+                    self.assertTrue(landmarks.wrong(found["witnesses"], Body(steps.design(rest))))
+                # In each of the eight gaps there is a point that would be in the ring without it.
+                free = [p for p, inside in found["witnesses"] if not inside and 17 < math.hypot(*p[:2]) < 20 and 0 < p[2] < 6]
+                self.assertEqual({round(math.degrees(math.atan2(p[1], p[0])) / 45) % 8 for p in free}, {*range(8)})
+
     def test_a_ring_that_is_cut_off_again(self):
         """It stood on the top of a plate. That face is still there, and says nothing about the ring."""
         plate, turn = extruded("block", "new", ring(0, 0, 40), 0, 6), dict(axis=dict(point=[0, 0], direction=[0, 1]), to=360)
