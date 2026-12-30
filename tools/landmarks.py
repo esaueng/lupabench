@@ -21,7 +21,8 @@ CLEAR = 3.7, 9, 20
 # Where on a line or an arc of an outline, on a circle, and between two sections or along one piece of a route. 0 and 1 are the ends.
 PARTS, ROUND, BETWEEN = (0.1, 0.5, 0.9), 8, (0.0, 0.25, 0.5, 0.75, 1.0)
 # Where else to look all along an edge or a turn when the few usual places do not show. Drawn, because equal steps can all meet the same part of
-# a pattern, such as the gaps between the teeth of a gear.
+# a pattern, such as the gaps between the teeth of a gear. On the side of a loft each goes with one that is so many further on, across and along it.
+TURNS = 7, 19, 31, 43
 ELSEWHERE = tuple(map(random.Random(1).uniform, [0.0] * 60, [1.0] * 60))
 # A step in a direction that is felt out.
 TINY = 1e-6
@@ -178,6 +179,15 @@ def loft(step, body, k):
     return out
 
 
+def along_loft(step, body, k):
+    """Anywhere on each side. A cut can be much longer and wider than what there is to cut, such as a gap between two teeth of a bevel gear."""
+    for one, two in zip(step["sections"], step["sections"][1:]):
+        for i, loop in enumerate(loops(two if "point" in one else one)):
+            for j in range(len(loop)):
+                ends = [joined(section, i, j) for section in (one, two)]
+                yield ([between(*ends, ELSEWHERE[n], ELSEWHERE[(n + turn) % len(ELSEWHERE)])] for turn in TURNS for n in range(len(ELSEWHERE)))
+
+
 def joined(section, i, j):
     """Part j of outline i of a section, as a function from 0 to 1. A point is all of its outline."""
     if "point" in section:
@@ -230,34 +240,47 @@ def heading(piece):
 
 def sweep(step, body, k):
     out, path = [], step["path"]
-    places = BETWEEN if len(path) <= 3 else (0.0, 0.5, 1.0)
-    closed = path[-1][2] == path[0][1]
+    shares, ways = BETWEEN if len(path) <= 3 else (0.0, 0.5, 1.0), [heading(piece) for piece in path]
+    for sketch in step["sketches"]:
+        out += [place for q, way in rim(sketch) for place in carried_along(path, sketch, q, way, shares)]
+        if path[-1][2] != path[0][1]:
+            out += on_end(sketch) + far_end(sketch, path, ways)
+    return out
+
+
+def along_sweep(step, body, k):
+    """Anywhere on what each part of the outline makes."""
+    for sketch in step["sketches"]:
+        for part in (part for loop in loops(sketch) for part in loop):
+            yield ([place] for n, share in enumerate(ELSEWHERE) for place in carried_along(
+                step["path"], sketch, along(part, share), across(part, share), [ELSEWHERE[(n + turn) % len(ELSEWHERE)] for turn in TURNS]))
+
+
+def carried_along(path, sketch, q, way, shares):
+    """The places at these shares of each piece of a route, for a point of the outline and the direction square to the outline there."""
     ways = [heading(piece) for piece in path]
     # At each joint a point and the direction square to the plane between the two pieces. That plane halves a corner.
     joints = [(path[0][1], ways[0][0])] + [(two[1], unit(at(a[1], (1, b[0])))) for two, a, b in zip(path[1:], ways, ways[1:])]
     joints.append((path[-1][2], ways[-1][1]))
-    if closed:
+    if path[-1][2] == path[0][1]:
         joints[0] = joints[-1] = path[0][1], unit(at(ways[-1][1], (1, ways[0][0])))
-    for sketch in step["sketches"]:
-        for q, (u, v) in rim(sketch):
-            p, way = raised(sketch, q), at((0, 0, 0), (u, sketch["x"]), (v, sketch["y"]))
-            for i, piece in enumerate(path):
-                if piece[0] == "line":
-                    go = ways[i][0]
-                    start, end = (at(p, (dot(minus(spot, p), flat) / dot(go, flat), go)) for spot, flat in joints[i : i + 2])
-                    out += [on_line(start, end, way, t) for t in places]
-                    p = at(p, (1.0, minus(piece[2], piece[1])))
-                else:
-                    _, first, last, center, normal = piece
-                    a, b = minus(first, center), minus(last, center)
-                    angle = math.atan2(dot(cross(a, b), normal), dot(a, b)) % TURN
-                    out += [on_arc(p, way, center, normal, angle, t) for t in places]
-                    p, way = at(center, (1.0, turned(minus(p, center), normal, angle))), turned(way, normal, angle)
-                if i + 1 < len(path) and (axis := corner(ways[i][1], ways[i + 1][0])):
-                    axis, angle = axis
-                    p, way = at(piece[2], (1.0, turned(minus(p, piece[2]), axis, angle))), turned(way, axis, angle)
-        if not closed:
-            out += on_end(sketch) + far_end(sketch, path, ways)
+    out, (u, v) = [], way
+    p, way = raised(sketch, q), at((0, 0, 0), (u, sketch["x"]), (v, sketch["y"]))
+    for i, piece in enumerate(path):
+        if piece[0] == "line":
+            go = ways[i][0]
+            start, end = (at(p, (dot(minus(spot, p), flat) / dot(go, flat), go)) for spot, flat in joints[i : i + 2])
+            out += [on_line(start, end, way, t) for t in shares]
+            p = at(p, (1.0, minus(piece[2], piece[1])))
+        else:
+            _, first, last, center, normal = piece
+            a, b = minus(first, center), minus(last, center)
+            angle = math.atan2(dot(cross(a, b), normal), dot(a, b)) % TURN
+            out += [on_arc(p, way, center, normal, angle, t) for t in shares]
+            p, way = at(center, (1.0, turned(minus(p, center), normal, angle))), turned(way, normal, angle)
+        if i + 1 < len(path) and (axis := corner(ways[i][1], ways[i + 1][0])):
+            axis, angle = axis
+            p, way = at(piece[2], (1.0, turned(minus(p, piece[2]), axis, angle))), turned(way, axis, angle)
     return out
 
 
@@ -851,7 +874,19 @@ def copies(step, body, k):
     return out
 
 
+def along_copies(step, body, k):
+    """For each copy the edges or walls of its step in turn, so that a few places are enough for all of them."""
+    known = {}
+    for j, motion in body.made[k] if step["of"] != "body" else ():
+        origin = body.recipe[j]
+        if origin["type"] in ALONG:
+            if j not in known:
+                known[j] = [places for some in zip(*map(list, ALONG[origin["type"]](origin, body, j))) for places in some]
+            yield ([carried(place, motion) for place in places] for places in known[j])
+
+
 PLACES = dict(extrude=extrude, revolve=revolve, shell=shell, linear_pattern=copies, circular_pattern=copies, mirror=copies,
               extrude_to_face=to_face, sweep=sweep, loft=loft, fillet=fillet, chamfer=equal_chamfer, unequal_chamfer=chamfer, draft=draft)
 # Where else to look for a step: for each of its edges or walls, one spot after the other, with a few places each.
-ALONG = dict(fillet=along_fillet, chamfer=along_chamfer, unequal_chamfer=along_chamfer, revolve=along_turn)
+ALONG = dict(fillet=along_fillet, chamfer=along_chamfer, unequal_chamfer=along_chamfer, revolve=along_turn, loft=along_loft, sweep=along_sweep,
+             linear_pattern=along_copies, circular_pattern=along_copies, mirror=along_copies)
