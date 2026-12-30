@@ -129,9 +129,9 @@ def upto(operation, start, face, profiles):
     return {"type": "extrude_to_face", "name": "x", "operation": operation, "from": start, "face": face, "profiles": profiles}
 
 
-def replay(adapter, version, *steps):
+def replay(adapter, version, *steps, deflection=0.1):
     history = dict(format=f"lupabench.history/{version}", id="s", features=steps)
-    options = dict(mesh=True, deflection=0.1)
+    options = dict(mesh=True, deflection=deflection)
     return probes.call(adapter, dict(op="replay", id="s", options=options, history=history))
 
 
@@ -359,6 +359,29 @@ class Adapters(unittest.TestCase):
                 for one in zip(*[iter(corners)] * 3):
                     sides.update(zip(one, one[1:] + one[:1]))
                 self.assertEqual([side for side, n in sides.items() if sides[side[::-1]] != n], [])
+
+    def test_triangles_are_close_to_a_cone(self):
+        """A round post of 40 mm that leans by 0.05, and has a hole across one side. Between the hole and the ends the triangles are long."""
+        lean, deflection = math.tan(0.05), 0.003
+        hole = precision.prism("cut", [0, 0, 10], -21, 0, 5, axes=precision.AXES[1:] + precision.AXES[:1])
+        steps = [precision.prism("new", [0, 0, 0], 0, 32, 40), draft(0.05, 0, at("through", 20, 0, 16)), hole]
+
+        def off(x, y, z):
+            """How far a point is from the cone."""
+            return abs(math.hypot(x, y) - 20 + z * lean) * math.cos(0.05)
+
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter.name):
+                reply = replay(adapter, 3, *steps, deflection=deflection)
+                self.assertEqual(reply["status"], "ok", reply)
+                mesh, middles = reply["body"]["mesh"], []
+                corners = [mesh["positions"][3 * i : 3 * i + 3] for i in mesh["indices"]]
+                for one in zip(*[iter(corners)] * 3):
+                    # The ends of the post are flat, and touch the cone only at their edge.
+                    if max(off(*p) for p in one) < 1e-6 and len({p[2] for p in one}) > 1:
+                        middles.append([sum(c) / 3 for c in zip(*one)])
+                self.assertGreater(len(middles), 100)
+                self.assertLess(max(off(*p) for p in middles), 5 * deflection)
 
     def test_shells_without_room(self):
         # A piece that is no wider than two walls stays solid beside one that is hollow.
