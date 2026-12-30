@@ -877,10 +877,10 @@ class Skin:
         return True
 
     def linked(self, sheet, side, p, q):
-        """Does a way on the face lead from one point of a surface to another? It goes straight, or round the axis and then
+        """Does a way on the face lead from one point of a surface to another for certain? It goes straight, or round the axis and then
         along."""
-        surface = sheet.surface
-        if math.dist(p, q) <= 10 * self.step:
+        surface, same = sheet.surface, 10 * self.fine
+        if math.dist(p, q) <= same:
             return True
         if surface.kind == "plane":
             way, size = minus(q, p), math.dist(p, q)
@@ -893,10 +893,9 @@ class Skin:
             low, high = (s, s + (t - s) % TURN) if turn == 0 else (t, t + (s - t) % TURN)
             corner = see.place(first, t if first is a else s)
             goal = q if first is a else p
-            if first[0] <= self.step or (high - low) * first[0] > self.step and not self.open_way(
-                    sheet, side, Curve(see, first, low, high)):
+            if first[0] <= self.step or (high - low) * first[0] > same and not self.open_way(sheet, side, Curve(see, first, low, high)):
                 continue
-            if math.dist(corner, goal) <= 10 * self.step:
+            if math.dist(corner, goal) <= same:
                 return True
             if surface.shape[0] == "line":
                 straight = Along(corner, unit(minus(goal, corner)))
@@ -913,10 +912,12 @@ class Skin:
         return False
 
     def open_way(self, sheet, side, curve):
-        return all(self.on(sheet.surface, side, curve.place(t)) for t in self.halfway(curve, sheet))
+        """Is all of a line or an arc on the face? Not if it goes through two surfaces so close to each other that `on` looks past them."""
+        size, spots = curve.spot[0] if curve.round else 1, self.halfway(curve, sheet)
+        return all(wide * size > 10 * self.step and self.on(sheet.surface, side, curve.place(t)) for t, wide in spots)
 
     def halfway(self, curve, but=None):
-        """Points of a line or an arc between the places where it goes through any surface."""
+        """Points of a line or an arc between the places where it goes through any surface, and how far these are apart."""
         marks, turns = [curve.low, curve.high], (-TURN, 0, TURN) if curve.round else (0,)
         limits = Seam(curve, curve.low, curve.high, (), 0).box()
         for s in self.sheets:
@@ -926,16 +927,16 @@ class Skin:
                     found = [t + turn for t in curve.through(s.surface) for turn in turns]
                     marks += [t for t in found if curve.low < t < curve.high]
         marks.sort()
-        short = 10 * self.step / (curve.spot[0] if curve.round else 1)
-        return [(a + b) / 2 for a, b in zip(marks, marks[1:]) if b - a > short]
+        same = 10 * self.fine / (curve.spot[0] if curve.round else 1)
+        return [((a + b) / 2, b - a) for a, b in zip(marks, marks[1:]) if b - a > same]
 
     def clear(self, p, q):
         """Is all of a straight way inside?"""
         size = math.dist(p, q)
-        if size <= 10 * self.step:
+        if size <= 10 * self.fine:
             return True
         curve = Curve(Along(p, unit(minus(q, p))), (0.0, 0.0), 0.0, size)
-        seen = [self.body.inside(curve.place(t)) for t in self.halfway(curve)]
+        seen = [self.body.inside(curve.place(t)) for t, _ in self.halfway(curve)]
         return False if False in seen else None if None in seen else True
 
     # Which faces does a shell name?

@@ -1387,6 +1387,31 @@ class Shells(unittest.TestCase):
             # It is open only right beside the ends of a rounding.
             self.assertEqual(left, 0)
 
+    def test_a_slit_that_splits_a_rounding(self):
+        """Then it is two faces, and only the lower one is open. A slit can be so thin that a way across it seems to stay on the face."""
+        block, round_ = step("block", "new", box(0, 0, 100, 60)) | dict(to=26), edges("round", "fillet", 8, dict(type="parallel", direction=UP))
+        # On the rounding, and half a millimetre inside it.
+        on, deep = 8 - 8 * math.sqrt(0.5), 8 - 7.5 * math.sqrt(0.5)
+        for x, thin in (0, 5e-8), (0, 1e-6), (0, 1e-3), (90000, 1e-5):
+            slit = step("slit", "cut", box(-1, -1, 12, 12)) | {"from": 13, "to": 13 + thin}
+            for opened in (x + on, on, 6), [-2, -2, -1]:
+                with self.subTest(x=x, thin=thin, opened=opened):
+                    made = one(block, round_, slit, hollow(1, opened))
+                    body = Body(steps.design(moved(made, x) if x else made))
+                    self.assertIn(body.side((x + deep, deep, 6)), (None, False))
+                    self.assertIn(body.side((x + deep, deep, 20)), (None, True))
+
+    def test_a_slit_in_a_housing_that_leans(self):
+        """The same where the rounding has edges that are no simple curve."""
+        block, lean = step("block", "new", box(0, 0, 100, 60)) | dict(to=26), math.tan(math.radians(1.5))
+        walls = [extreme(*way) for way in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))]
+        round_ = edges("round", "fillet", 8, dict(type="through", point=[13 * lean, 13 * lean, 13])) | dict(needs=["lean"])
+        trims = [step("trimx", "cut", box(-1, -1, 1.5, 61)) | {"from": -1, "to": 27}, step("trimy", "cut", box(-1, -1, 101, 1.5)) | {"from": -1, "to": 27}]
+        slit = step("slit", "cut", box(-1, -1, 12, 12)) | {"from": 13, "to": 13 + 5e-8}
+        body = Body(steps.design(one(block, drafted("lean", 1.5, (0, 0, 0), UP, *walls), round_, *trims, slit, hollow(1, [-2, -2, -1]))))
+        self.assertIn(body.side((2.853, 2.853, 6)), (None, False))
+        self.assertIn(body.side((3.2195, 3.2195, 20)), (None, True))
+
     def test_two_cylinders_that_only_touch(self):
         """An upright one stands on a lying half one that is just as thick. If it goes down a little further, or is a little thicker, they have an edge
         in common, and then no wall may be in the wrong place."""
