@@ -1069,7 +1069,7 @@ class Blend:
         if not min(lengths) > 0:
             raise Impossible("a blend has a size above zero")
         if body.lost():
-            self.edges, self.zones = Edges(body, body.within), grown(body.zones(), 3 * self.size)
+            self.edges, self.zones = Edges(body, body.within), grown(body.zones(), self.unknown(body))
             return
         if self.uneven:
             # It names faces too, and shells know how to find those.
@@ -1078,17 +1078,15 @@ class Blend:
         self.unclear = []
         self.edges = edges = edges or (self.skin.edges if self.uneven else Edges(body, body.within))
         self.fine = edges.fine
-        # At most this far from both faces does a blend change anything.
-        anywhere = [Everywhere(edges.surfaces, 3 * self.size)] + grown(body.zones(), 3 * self.size)
         if edges.blurred or min(self.size, *map(slit, body.pieces())) < TINY * self.fine:
             # The steps with which the edges are felt out would be as large as the blend or the slit.
-            self.zones = anywhere
+            self.give_up(body)
             return
         chosen, others = [], []
         if like is not None:
             found = [[edge for edge in edges.known if again(edge, old, self.fine)] for old in like]
             if not all(found):
-                self.zones = anywhere
+                self.give_up(body)
                 return
             chosen = [edge for edge in edges.known if any(edge is one for some in found for one in some)]
         elif not step["edges"]:
@@ -1096,21 +1094,33 @@ class Blend:
         for selector in step["edges"] if like is None else ():
             found = named(edges, selector)
             if found is None:
-                self.zones = anywhere
+                self.give_up(body)
                 return
             chosen += [e for e in found[0] if not any(e is c for c in chosen)]
             others += found[1]
         chosen = self.carried_on(chosen)
         if others and self.goes_on(chosen, others):
-            self.zones = anywhere
+            self.give_up(body)
             return
         self.chosen, self.unclear = chosen, others
         self.sizes = self.uneven_sizes() if self.uneven else [(self.size, self.size)] * len(self.chosen)
         self.size = max([self.size] + [max(two) for two in self.sizes if two])
-        # On an edge that nobody looked for, an angle can reach any distance.
-        most = 3 * self.size if "angle" not in step else math.dist(*body.box())
-        self.zones += [Pair(a, b, most) for a, b in others] + grown(body.zones(), most)
+        if others or body.zones() or None in self.sizes:
+            most = self.unknown(body)
+            self.zones += [Pair(a, b, most) for a, b in others] + grown(body.zones(), most)
         self.ready = True
+
+    def unknown(self, body):
+        """How far from both faces a blend can change anything along an edge that nobody has looked at. With an angle that is any distance, and from then on
+        the size of the blend says so too."""
+        if "angle" in self.step:
+            self.size = max(self.size, math.dist(*body.box()))
+        return 3 * self.size
+
+    def give_up(self, body):
+        """Nothing is known about which edges get the blend."""
+        most = self.unknown(body)
+        self.zones = [Everywhere(self.edges.surfaces, most)] + grown(body.zones(), most)
 
     def early(self):
         """The chosen edges that are the only convex or the only hollow one of three at one of their ends, where another chosen one meets them."""
@@ -1296,7 +1306,7 @@ class Blend:
             made.append((edge, shape, limits, walls, mine, piece))
         left = [pair for joint, pair in self.near if not any(self.meet(joint, one) and all(s in rounds for s in pair) for one, rounds in self.creases)]
         if left:
-            most = 3 * self.size * (3 if "angle" in self.step else 1)
+            most = self.unknown(body)
             on = self.goes_on(self.chosen, left + self.unclear)
             self.zones += [Everywhere(self.edges.surfaces, most)] if on else [Pair(*pair, most) for pair in left]
         corners = [(None, None, None, None, rest.joints, rest) for rest in self.rests if self.settled(body, rest, made)]

@@ -3111,6 +3111,22 @@ class UnequalChamfers(Slow):
         self.same("a track", lambda x, y, z: 0 < z < 10 and deep(x, y) > 0 and z - 7 < 3 * deep(x, y),
                   extruded("block", "new", track, 0, 10), uneven("cut", [through(15, 0, 10)], through(15, 20, 5), distance=3, other=1))
 
+    def test_a_steep_angle_beside_something_that_is_not_clear(self):
+        """It reaches much farther on the other face than on the named one. So if it is not clear which edges or which faces are named, that says nothing about the
+        whole part. Nothing that is decided may be wrong."""
+        block, reach = extruded("block", "new", box(-30, -30, 30, 30), 0, 20), math.tan(math.radians(85))
+        twist = lambda x, size: lofted("hole", "cut", *(sketch(path(*((x + size * a, size * b) for a, b in row)), (0, 0, z)) for row, z in (
+            (((-1, -1), (1, -1), (1, 1), (-1, 1)), 0), (((1, -1), (1, 1), (-1, 1), (-1, -1)), 20))), needs=["block"])
+        slit = step("slit", "cut", box(-31, -31, 0, 0)) | {"from": 13, "to": 13 + 1e-12}
+        all_four, each = [dict(type="parallel", direction=UP)], [through(x, y, 5) for x in (30, -30) for y in (30, -30)]
+        for name, cut, named in ("which edges", twist(0, 10), all_four), ("a thin slit", slit, each), ("which faces", twist(28, 8), each):
+            with self.subTest(name):
+                body, draw = Body(steps.design(one(block, cut, uneven("cut", named, extreme(1, 0, 0), extreme(-1, 0, 0), distance=1, angle=85)))), random.Random(name)
+                for _ in range(400):
+                    deep, along, z = draw.uniform(0, 1.5), draw.uniform(0, 14), draw.uniform(0.5, 19.5)
+                    p = draw.choice((1, -1)) * (30 - along), draw.choice((1, -1)) * (30 - deep), z
+                    self.assertIn(body.side(p), (None, deep + along / reach > 1), p)
+
     def test_corners_that_go_the_other_way(self):
         """At the mouth of a pocket and around the foot of a boss, two of them meet at the end of an edge that is hollow in the one case
         and sharp in the other."""
