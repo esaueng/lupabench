@@ -181,7 +181,7 @@ An edit does one or more of these, in this order:
 |---|---|
 | `change` | New values for dimensions. All are worked out from the sizes before the edit, and rounded to an ordinary 64-bit number before they are checked. From then on, that is the number as it would be written: 0.1 is a tenth |
 | `remove` | Takes steps out |
-| `add` | Puts steps in, one by one, each right `after` a step that is there by then. So of two steps after the same one, the second comes first. One with the name of a removed step stands in for it: steps that need that name find it, if it comes before them |
+| `add` | Puts steps in, one by one, each right `after` a step that is there by then. `after` is one more field of the step itself, beside its `id` and `type`: `{"after": "bore", "id": "oil-hole", "type": "extrude", …}`. So of two steps after the same one, the second comes first. One with the name of a removed step stands in for it: steps that need that name find it, if it comes before them |
 
 - **The result is a design again.** So edits can follow each other, and each starts from what the earlier ones left. It has to pass every check of a
   design: ranges, limits, outlines and needs.

@@ -193,6 +193,7 @@ A mistake in one step can leave most of the part as it was. So for each step the
 | Extrusion up to a face | On the outline near the start, halfway and near the end. On the end itself, and where the same lines next enter or leave the part |
 
 Each place comes from the meaning of the step, and not from the functions that decide points. One exception is an open face of a shell, where the search for the wall beside it asks the part. For a loft and a sweep, a place is worked out point by point. For a fillet, a ball goes step by step to where it touches both faces, also on a crease. Then the whole part decides whether the place is still there.
+**A round edge or a revolution has only a few places all around**, and a later step can cut away every one of them: all four of a chamfered blank lie in gaps when 16 teeth are cut around it. If none of a fillet, a chamfer or a revolution shows, 60 more places along it are looked at, at fixed random shares of its length. Equal steps could all meet the same part of a pattern.
 `steps` counts them: `shown`, `gone` when a later step took the place away, `small` when there is no room for two points, and `undecided`. Only what shows gives witnesses.
 
 **The distance from the surface** is 1/2000 of the diagonal of the part, straight across the surface. Where there is no room it is halved, up to three times. A place keeps at least 3.7 times that distance from every edge
