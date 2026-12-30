@@ -40,17 +40,17 @@ def landmarks(body, closer=1):
         # A place is a function that takes a distance, and gives a point of the surface, the way across it, and if it is not the same as
         # that, how far to go on each side.
         places = PLACES[step["type"]](step, body, k)
-        for more in (False, True):
+        for more in (MORE.get(step["type"]), None):
             for place in places:
                 pair, found = shown(body, place, wide)
                 seen[found] += 1
                 if pair:
                     witnesses += [[list(p), far > 0] for p, far in pair]
                     near = min(near, *(abs(far) for _, far in pair))
-            if more or not seen["gone"] or seen["shown"] or seen["undecided"] or step["type"] not in ROUNDABOUT:
+            if not more or not seen["gone"] or seen["shown"] or seen["undecided"]:
                 break
             # The few usual places can all lie where a later step has cut something away.
-            places = PLACES[step["type"]](step, body, k, more=True)
+            places = more(step, body, k)
         if not places:
             seen["undecided"] += 1
     return dict(witnesses=witnesses, clearance=near if witnesses else None, steps=counts)
@@ -355,31 +355,48 @@ def next_side(body, p, way, most):
 # Fillets: the middle of the ball is as far from both faces as its radius. It is found by going there step by step, not from a section.
 
 
-def along_edge(body, edge, places, more):
-    """`places` for the middle of an edge, or for four points of one that closes. With `more` for many points, and only the first few that show."""
-    count = 4 if edge.whole else 1
-    shares = ELSEWHERE if more else [(i + 0.5) / count for i in range(count)]
-    found = [place for share in shares for place in places(edge.low + (edge.high - edge.low) * share)]
-    return first(body, found, 4 * ENOUGH) if more else found
-
-
-def fillet(step, body, k, more=False):
+def fillet(step, body, k):
     """In the middle of each edge: the round face close to both of its ends and between them, and the two faces right beside it. The same
     on the crease between two earlier fillets. At a corner where a ball comes to rest, the place that is closest to the sharp corner, and
     places on the way from there to each face. Where an edge ends, the round face on both sides of the end, if it is there."""
     out, r = [], step["radius"]
     for blend in getattr(body.plain[k], "parts", [body.plain[k]]):
         for edge in blend.chosen:
-            curve = edge.curve
-            out += along_edge(body, edge, lambda t: on_ball(ball_beside(edge, t, r), r, True), more)
+            curve, count = edge.curve, 4 if edge.whole else 1
+            for t in (edge.low + (edge.high - edge.low) * (i + 0.5) / count for i in range(count)):
+                out += on_ball(ball_beside(edge, t, r), r, True)
             if not curve.round:
-                ends = [on_ball(ball_beside(edge, end + way * share * r, r), r) for end, way in ((edge.low, 1), (edge.high, -1))
+                more = [on_ball(ball_beside(edge, end + way * share * r, r), r) for end, way in ((edge.low, 1), (edge.high, -1))
                         for share in (-0.6, -0.15, 0.15, 0.6)]
-                out += there(body, k, [place for places in ends for place in places])
+                out += there(body, k, [place for places in more for place in places])
         for joint, rounds in blend.creases:
             out += on_crease(joint, rounds, r)
         for corner in blend.rests:
             out += around_tip(corner.tip, corner.normals, r)
+    return out
+
+
+def fillet_elsewhere(step, body, k):
+    def places(edge, t):
+        found = on_ball(ball_beside(edge, t, step["radius"]), step["radius"], True)
+        return found[: len(PARTS)], found[len(PARTS) :]
+
+    return all_along(body, [edge for blend in getattr(body.plain[k], "parts", [body.plain[k]]) for edge in blend.chosen], places)
+
+
+def all_along(body, edges, places):
+    """At many points of each edge until a few of them show: the places on the new face, and with those that show the ones on the two faces
+    beside it. These alone would say nothing. They are also there when a later step has taken all of the new face away."""
+    out, wide = [], math.dist(*body.span)
+    for edge in edges:
+        seen = 0
+        for share in ELSEWHERE:
+            own, beside = places(edge, edge.low + (edge.high - edge.low) * share)
+            here = any(shown(body, place, wide)[0] for place in own)
+            out += own + beside * here
+            seen += here
+            if seen == ENOUGH:
+                break
     return out
 
 
@@ -517,9 +534,9 @@ def foot_of(ways, level):
 # Chamfers.
 
 
-def equal_chamfer(step, body, k, more=False):
+def equal_chamfer(step, body, k):
     """The same places as for an unequal one, and the middle of the flat corner where three of them meet."""
-    size, out = step["distance"], chamfer(step, body, k, more)
+    size, out = step["distance"], chamfer(step, body, k)
     for corner in body.plain[k].rests:
         spots = []
         for one, two in itertools.combinations(corner.ways, 2):
@@ -532,20 +549,37 @@ def equal_chamfer(step, body, k, more=False):
     return out
 
 
-def chamfer(step, body, k, more=False):
+def chamfer(step, body, k):
     """In the middle of each edge: the slope close to both of its ends, and the two faces right beside it."""
     out, blend = [], body.plain[k]
     for edge, sizes in zip(blend.chosen, getattr(blend, "sizes", ())):
-        out += along_edge(body, edge, lambda t: across_chamfer(edge, sizes, t), more)
+        count = 4 if edge.whole else 1
+        for t in (edge.low + (edge.high - edge.low) * (i + 0.5) / count for i in range(count)):
+            out += across_chamfer(edge, sizes, t)
     return out
 
 
 def across_chamfer(edge, sizes, t):
+    """A place on the slope and one beside it, for both faces."""
     curve = edge.curve
     if not sizes:
-        return [lambda away, room: (curve.place(t), curve.view.x)]
-    spots = [foot(curve, side, size) for side, size in zip(edge.sides, sizes)]
-    return [place for one in (0, 1) for place in (on_slope(curve, spots[one], spots[1 - one], t), past_slope(curve, edge.sides[one], sizes[one], t))]
+        return [lambda away, edge: (curve.place(t), curve.view.x)]
+    spots, out = [foot(curve, side, size) for side, size in zip(edge.sides, sizes)], []
+    for one in (0, 1):
+        out.append(on_slope(curve, spots[one], spots[1 - one], t))
+        out.append(past_slope(curve, edge.sides[one], sizes[one], t))
+    return out
+
+
+def chamfer_elsewhere(step, body, k):
+    blend = body.plain[k]
+    sizes = {id(edge): some for edge, some in zip(blend.chosen, getattr(blend, "sizes", ()))}
+
+    def places(edge, t):
+        found = across_chamfer(edge, sizes[id(edge)], t)
+        return found[::2], found[1::2]
+
+    return all_along(body, [edge for edge in blend.chosen if id(edge) in sizes], places)
 
 
 def foot(curve, side, size):
@@ -729,8 +763,8 @@ def on_flat(sketch, height):
     return beside + [inside(tuple(draw.uniform(a, b) for a, b in zip(low, high))) for _ in range(60)]
 
 
-def revolve(step, body, k, motion=None, own=None, most=ENOUGH, more=False):
-    """On every wall at a few angles, and on both ends of what is no whole turn."""
+def revolve(step, body, k, motion=None, own=None, most=ENOUGH, shares=ANGLES):
+    """On every wall at a few angles, and on both ends of what is no whole turn. With other shares of the turn, only on the walls."""
     out = []
     for piece in body.plain[k]:
         outer, holes, skip = piece.sketch
@@ -745,11 +779,11 @@ def revolve(step, body, k, motion=None, own=None, most=ENOUGH, more=False):
             way = at((0, 0, 0), (-math.sin(angle), piece.out), (math.cos(angle), piece.side))
             return lambda away, edge: (spot := flat(away, edge)) and (piece.place(spot[0][:2], angle), way)
 
-        angles = [piece.low + share * (piece.high - piece.low) for share in (ELSEWHERE if more else ANGLES)]
+        angles = [piece.low + share * (piece.high - piece.low) for share in shares]
         for part in (part for loop in (outer, *holes) for part in loop if part not in skip):
             tries = [on_wall(part, share, angle) for i, share in enumerate(SHARES) for angle in angles[i % 4 :: 4]]
             out += first(body, (carried(place, motion) for place in tries), 2 * most)
-        if not piece.whole:
+        if not piece.whole and shares is ANGLES:
             plane = dict(origin=(0, 0, 0), x=(1, 0, 0), y=(0, 1, 0), outer=outer, holes=holes)
             for angle in (piece.low, piece.high):
                 out += first(body, (carried(on_end(flat, angle), motion) for flat in on_flat(plane, 0)), 2 * most)
@@ -814,5 +848,6 @@ def copies(step, body, k):
 
 PLACES = dict(extrude=extrude, revolve=revolve, shell=shell, linear_pattern=copies, circular_pattern=copies, mirror=copies,
               extrude_to_face=to_face, sweep=sweep, loft=loft, fillet=fillet, chamfer=equal_chamfer, unequal_chamfer=chamfer, draft=draft)
-# The steps that have more places when the usual ones are all cut away.
-ROUNDABOUT = "revolve", "fillet", "chamfer", "unequal_chamfer"
+# The same for when the usual places are all cut away.
+MORE = dict(fillet=fillet_elsewhere, chamfer=chamfer_elsewhere, unequal_chamfer=chamfer_elsewhere,
+            revolve=lambda step, body, k: revolve(step, body, k, shares=ELSEWHERE))

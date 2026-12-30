@@ -3435,24 +3435,39 @@ class Landmarks(unittest.TestCase):
         slope = step("rim", "cut", path((19, 6.5), (20.5, 5), (20.5, 6.5)), needs=["block"]) | turn | dict(type="revolve")
         slope["sketch"]["frame"] = dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1])
         gap = extruded("gap", "cut", box(15, -2.5, 25, 2.5), -1, 7, needs=["block"])
-        above = extruded("above", "cut", ring(0, 0, 50), 3, 7, needs=["block"])
         for kind, rim in dict(fillet=edges("rim", "fillet", 1, extreme(0, 0, 1)), chamfer=edges("rim", "chamfer", 1, extreme(0, 0, 1)),
                               unequal=uneven("rim", [through(20, 0, 6)], extreme(0, 0, 1), distance=1, other=1.5), revolve=slope).items():
             around = dict(id="gaps", type="circular_pattern", of=["gap"], angle=22.5, count=16, axis=dict(point=[0, 0, 0], direction=[0, 0, 1]))
             asked = steps.design(one(blank, rim, gap, around))
             with self.subTest(kind):
                 found = landmarks.landmarks(Body(asked))
-                with patch.object(landmarks, "ROUNDABOUT", ()):
+                with patch.object(landmarks, "MORE", {}):
                     self.assertEqual(landmarks.landmarks(Body(asked))["steps"]["rim"]["shown"], 0)
                 self.assertGreaterEqual(found["steps"]["rim"]["shown"], 4)
                 self.assertTrue(landmarks.wrong(found["witnesses"], Body(steps.design(one(blank, gap, around)))))
-                # Nothing shows of a rim that is cut off, however many places there are.
-                gone = landmarks.landmarks(Body(steps.design(one(blank, rim, above))))["steps"]["rim"]
+                # Nothing shows of a rim that is cut off, however many places there are. The face right beside it still shows, and does not count.
+                above = extruded("above", "cut", ring(0, 0, 50), dict(unequal=4.45, revolve=5.45).get(kind, 4.95), 7, needs=["block"])
+                gone = landmarks.landmarks(Body(steps.design(one(blank, rim, above, gap, around))))["steps"]["rim"]
                 self.assertEqual((gone["shown"], gone["undecided"]), (0, 0))
                 # The usual places are enough where one of them shows.
                 plain = steps.design(one(blank, rim, gap))
                 with patch.object(landmarks, "ELSEWHERE", None):
                     self.assertGreater(landmarks.landmarks(Body(plain))["steps"]["rim"]["shown"], 0)
+
+    def test_no_place_counts_twice(self):
+        """The ends of an edge, its corners and the ends of a turn are only looked at once, also when nothing of the step is left."""
+        half = step("part", "join", box(12, 6, 14, 9), needs=["block"]) | dict(type="revolve", axis=dict(point=[0, 0], direction=[0, 1]), to=180)
+        half["sketch"]["frame"] = dict(origin=[10, 10, 0], x=[1, 0, 0], y=[0, 0, 1])
+        cut = extruded("cut", "cut", box(-30, -30, 50, 50), 3, 20, needs=["block"])
+        for name, made in dict(ends=edges("part", "fillet", 1, through(20, 10, 10)), corners=edges("part", "chamfer", 1, extreme(0, 0, 1)),
+                               turn=half).items():
+            with self.subTest(name):
+                body = Body(steps.design(one(BLOCK, made, cut)))
+                found = landmarks.landmarks(body)["steps"]["part"]
+                usual, more = (len(kinds[body.recipe[1]["type"]](body.recipe[1], body, 1)) for kinds in (landmarks.PLACES, landmarks.MORE))
+                self.assertEqual((found["shown"], found["gone"] + found["small"], found["undecided"]), (0, usual + more, 0))
+                with patch.object(landmarks, "ELSEWHERE", ()):
+                    self.assertEqual(landmarks.MORE[body.recipe[1]["type"]](body.recipe[1], body, 1), [])
 
     def test_places_that_are_not_decided(self):
         shell = dict(id="hollow", type="shell", needs=["block"], thickness=1, open=[extreme(0, 0, 1)])
