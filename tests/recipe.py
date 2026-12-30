@@ -2663,9 +2663,8 @@ class Lofts(Slow):
                   TWISTED, bore, edge)
         pin = up_to("pin", through(0, 0, 20), ring(0, 0, 4), (0, 0, 40), *UPSIDE_DOWN)
         self.same("twisted, up to its end", lambda x, y, z: twisted(x, y, z) or math.hypot(x, y) < 2 and 20 <= z < 40, TWISTED, pin)
-        # Close to a curved side, a chamfer and a shell are not worked out.
-        self.same("twisted, chamfer", twisted, TWISTED, cut | dict(edges=[through(0, 10, 20)]),
-                  dark=lambda x, y, z: z > 15 and max(abs(x), abs(y)) > 4)
+        # Close to a curved side, a chamfer and a shell are not worked out. Nor is it known along which edges the chamfer goes on from there.
+        self.same("twisted, chamfer", twisted, TWISTED, cut | dict(edges=[through(0, 10, 20)]), dark=lambda x, y, z: max(abs(x), abs(y)) > 4)
         body = Body(steps.design(one(TWISTED, shell(extreme(0, 0, 1)))))
         self.assertIsNone(body.side((0, 0, 10)))
         self.assertIs(body.side((0, 0, 30)), False)
@@ -3112,6 +3111,22 @@ class UnequalChamfers(Slow):
         self.same("a track", lambda x, y, z: 0 < z < 10 and deep(x, y) > 0 and z - 7 < 3 * deep(x, y),
                   extruded("block", "new", track, 0, 10), uneven("cut", [through(15, 0, 10)], through(15, 20, 5), distance=3, other=1))
 
+    def test_a_steep_angle_beside_something_that_is_not_clear(self):
+        """It reaches much farther on the other face than on the named one. So if it is not clear which edges or which faces are named, that says nothing about the
+        whole part. Nothing that is decided may be wrong."""
+        block, reach = extruded("block", "new", box(-30, -30, 30, 30), 0, 20), math.tan(math.radians(85))
+        twist = lambda x, size: lofted("hole", "cut", *(sketch(path(*((x + size * a, size * b) for a, b in row)), (0, 0, z)) for row, z in (
+            (((-1, -1), (1, -1), (1, 1), (-1, 1)), 0), (((1, -1), (1, 1), (-1, 1), (-1, -1)), 20))), needs=["block"])
+        slit = step("slit", "cut", box(-31, -31, 0, 0)) | {"from": 13, "to": 13 + 1e-12}
+        all_four, each = [dict(type="parallel", direction=UP)], [through(x, y, 5) for x in (30, -30) for y in (30, -30)]
+        for name, cut, named in ("which edges", twist(0, 10), all_four), ("a thin slit", slit, each), ("which faces", twist(28, 8), each):
+            with self.subTest(name):
+                body, draw = Body(steps.design(one(block, cut, uneven("cut", named, extreme(1, 0, 0), extreme(-1, 0, 0), distance=1, angle=85)))), random.Random(name)
+                for _ in range(400):
+                    deep, along, z = draw.uniform(0, 1.5), draw.uniform(0, 14), draw.uniform(0.5, 19.5)
+                    p = draw.choice((1, -1)) * (30 - along), draw.choice((1, -1)) * (30 - deep), z
+                    self.assertIn(body.side(p), (None, deep + along / reach > 1), p)
+
     def test_corners_that_go_the_other_way(self):
         """At the mouth of a pocket and around the foot of a boss, two of them meet at the end of an edge that is hollow in the one case
         and sharp in the other."""
@@ -3442,6 +3457,114 @@ PLANTED = {
     "a larger ball on a crease": (CREASED, put("round", radius=1.6)),
     "a crease left sharp": (CREASED, lambda history: history["features"].pop()),
 }
+
+
+class Housings(Slow):
+    """What nearly every housing has: walls that lean, bevels or rounded corners, a hollow, and blends along its rims."""
+
+    @staticmethod
+    def gone(kind, r, u, v):
+        """Does a blend take this away? `u` and `v` say how far it is inside of both faces."""
+        return 0 < u < r and 0 < v < r and (u + v < r if kind == "chamfer" else math.hypot(r - u, r - v) > r)
+
+    def rims(self, name, size, corner, wall, kind, places=None, **rims):
+        """A box with round corners that is hollow and open at the top. Across the wall it looks the same everywhere, so two numbers tell everything."""
+        length, width, high = size
+        x, y = length / 2, width / 2
+        spots = dict(out_top=(0, -y, high), in_top=(0, wall - y, high), out_low=(0, -y, 0), in_low=(0, wall - y, wall))
+
+        def inside(px, py, z):
+            a, b = abs(px) - x + corner, abs(py) - y + corner
+            deep = corner - math.hypot(max(a, 0), max(b, 0)) - min(max(a, b), 0)
+            gone = lambda rim, u, v: self.gone(kind, rims.get(rim, 0), u, v)
+            if deep <= 0 or not 0 < z < high or gone("out_top", deep, high - z) or gone("out_low", deep, z):
+                return False
+            if deep > wall and z > wall:
+                return gone("in_low", deep - wall, z - wall)
+            return not gone("in_top", wall - deep, high - z)
+
+        made = [extruded("block", "new", box(-x, -y, x, y), 0, high),
+                dict(id="corners", type="fillet", needs=["block"], radius=corner, edges=[dict(type="parallel", direction=UP)]),
+                dict(id="hollow", type="shell", needs=["block"], thickness=wall, open=[extreme(*UP)])]
+        made += [dict(id=rim, type=kind, needs=["hollow"], edges=[through(*spots[rim])]) | {"distance" if kind == "chamfer" else "radius": r}
+                 for rim, r in rims.items()]
+        self.same(name, inside, *made, places=places)
+
+    def test_one_rim(self):
+        """All of it is rounded, also when it is hard to see beside the hollow which edges there are."""
+        self.rims("inside", (76.9, 121.7, 22.6), 10, 2.8, "fillet", in_top=1.26)
+        self.rims("foot of the hollow", (90, 60, 40), 8, 2, "chamfer", in_low=3)
+
+    def test_several_rims(self):
+        self.rims("two at the top", (204, 152.7, 31.4), 12.8, 2.7, "fillet", out_top=1.3, in_top=0.8)
+        self.rims("the foot and both at the top", (86, 52.8, 128), 12.8, 3, "fillet", in_low=6.3, in_top=0.9, out_top=0.9)
+        self.rims("both at the foot", (193.7, 74.2, 107), 21.9, 2, "fillet", out_low=5.3, in_low=12.9)
+        self.rims("a small corner far away", (74.7, 84.3716, 57.9588), 4, 3, "fillet", places=[AWAY[1], FAR], in_low=0.35, in_top=1.31, out_top=1.35)
+        # The planes at the ends of a small corner are less exact far along the wall, and that is no slit.
+        self.rims("bevels", (90.3, 171.7, 109.9), 8.7, 3.5, "chamfer", places=[HOME, *AWAY], in_low=4, in_top=1.6)
+
+    def test_bevels_around_the_corners_of_walls_that_lean(self):
+        """The blends along two walls meet beyond the short edge of the bevel between them, and the one along that edge takes the place."""
+        lean, high = math.radians(2), 30
+        ways = (1, 0, 40), (0, 1, 25), (-1, 0, 40), (0, -1, 25)
+
+        def bevel(one, two, size):
+            (n, a), (m, b) = one, two
+            k = solid.dot(n, m)
+            s = math.sqrt(2 + 2 * k)
+            return tuple((u + v) / s for u, v in zip(n, m)), (a + b - size * math.sqrt(1 - k * k)) / s
+
+        floor, top = ((0, 0, -1), 0), ((0, 0, 1), high)
+        slope = math.tan(lean) * high / 2
+        hollow = dict(id="hollow", type="shell", needs=["lean"], thickness=2, open=[extreme(*UP)])
+        for name, tilted, order, corner, foot in (
+                ("solid", (0, 1, 2, 3), "cf", 2, 1.8), ("all of the same size", (0, 1, 2, 3), "cf", 2, 2), ("hollow between", (0, 1, 2, 3), "chf", 2.8, 2),
+                ("hollow last", (0, 1, 2, 3), "cfh", 1.3, 1.1), ("bevels as wide as the wall is thick", (0, 1, 2, 3), "chf", 2, 1.5),
+                ("the same with one wall that leans", (0,), "chf", 2, 1.5)):
+            walls = [((x * math.cos(lean), y * math.cos(lean), math.sin(lean)), half * math.cos(lean)) if k in tilted else ((x, y, 0), half)
+                     for k, (x, y, half) in enumerate(ways)]
+            corners = [bevel(walls[k], walls[(k + 1) % 4], corner) for k in range(4)]
+            feet = [bevel(wall, floor, foot) for wall in walls + corners]
+            # How far out the walls are at half the height.
+            out = [half - slope * (k in tilted) for k, (*_, half) in enumerate(ways)]
+            block = [extruded("block", "new", box(-40, -25, 40, 25), 0, high), drafted("lean", 2, (0, 0, 0), UP, *(
+                through(40 * ways[k][0], 25 * ways[k][1], high / 2) for k in tilted))]
+            steps_ = dict(h=hollow, c=dict(id="corners", type="chamfer", needs=["lean"], distance=corner, edges=[
+                through(x, y, high / 2) for x in (out[0], -out[2]) for y in (out[1], -out[3])]),
+                f=dict(id="foot", type="chamfer", needs=["lean"], distance=foot, edges=[dict(type="face", direction=DOWN)]))
+            # The faces that the hollow has a wall behind.
+            kept = [floor, *walls, *(corners if "c" in order.split("h")[0] else ()), *(feet if "f" in order.split("h")[0] else ())]
+
+            def inside(*p):
+                within = lambda faces, deep: all(far - solid.dot(n, p) > deep for n, far in faces)
+                return within([floor, top, *walls, *corners, *feet], 0) and not ("h" in order and within(kept, 2))
+
+            # Far away it is not clear whether something is left of the foot between two bevels that end exactly where the wall of the hollow does.
+            self.same(name, inside, *block, *(steps_[k] for k in order), places=[HOME, AWAY[0]] if corner == 2 and "h" in order else None)
+
+    def test_an_edge_that_is_not_clear(self):
+        """The blend goes on from there, or gets there from another one. Nobody knows how far, so none of the rim counts as sharp or as blended."""
+        block = extruded("block", "new", box(0, 0, 400, 300), 0, 10), dict(
+            id="corners", type="fillet", needs=["block"], radius=4, edges=[dict(type="parallel", direction=UP)])
+        first, rim = Body(steps.design(one(*block))), dict(id="rim", type="fillet", radius=1, edges=[through(200, 0, 10)])
+        for name, *spots in ("the named one", (200, 0, 10)), ("both that it gets to", (400, 150, 10), (0, 150, 10)):
+            with self.subTest(name):
+                edges = blends.Edges(first)
+                for spot in spots:
+                    lost = min(edges.known, key=lambda e: blends.off(e, spot))
+                    edges.known.remove(lost)
+                    edges.leave(*(side.surface for side in lost.sides))
+                made = blends.Blend(first, rim, edges=edges)
+                if made.ready:
+                    made.build(first)
+                rims = (200, 0.1, 9.9), (399.9, 150, 9.9), (200, 299.9, 9.9), (0.1, 150, 9.9)
+                for p in rims:
+                    self.assertTrue(any(zone.gap(p) <= 0 for zone in made.zones), p)
+                # If the step names all edges, it goes on along no other one, and only this one is open.
+                made = blends.Blend(first, rim | dict(edges=[dict(type="all")]), edges=edges)
+                made.build(first)
+                far = max(rims, key=lambda p: min(math.dist(p, spot) for spot in spots))
+                self.assertTrue(made.zones and all(zone.gap(far) > 0 for zone in made.zones))
 
 
 class Landmarks(unittest.TestCase):

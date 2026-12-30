@@ -710,7 +710,7 @@ class Ruled(blends.Surface):
 
         out = Ruled(lambda p: self.look(motion.back(p)), None, [motion.point(q) for q in self.marks], *map(motion.box, self.boxes),
                     slope=self.slope and slope)
-        out.layers = [one.moved(motion) for one in self.layers]
+        out.layers, out.parts = ([one.moved(motion) for one in some] for some in (self.layers, self.parts))
         return out
 
 

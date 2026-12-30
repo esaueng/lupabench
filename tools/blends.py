@@ -24,6 +24,8 @@ TINY = 1e4
 
 # A blend that goes this far past the end of a face, in mm, counts as one that uses up all of it. The protocol says so.
 OVER = 1e-6
+# Where a line just touches a round wall, that place can be off by this much, in mm.
+GRAZED = 1e-3
 # A fillet of convex and hollow edges counts as at most so many steps in a row.
 TURNS = 8
 # Where the end of a blend is looked at, on each part of its outline.
@@ -93,10 +95,10 @@ def tangent(profile, p):
 class Surface:
     """A plane, a ball, or a profile that is turned about an axis: a line for a cylinder or a cone, and a
     circle for a ring. It keeps the boxes of all faces that lie on it. If some of these are farther apart than rounding explains, but too
-    close to tell which one a point is on, it has `layers`: a surface for each place, with the boxes of the faces there."""
+    close to tell which one a point is on, it has `layers`: a surface for each place, with the boxes of the faces there. Each has them one by one too, as `parts`."""
 
     def __init__(self, kind, origin, way=None, shape=None, *boxes):
-        self.kind, self.origin, self.way, self.shape, self.boxes, self.layers = kind, origin, way, shape, list(boxes), []
+        self.kind, self.origin, self.way, self.shape, self.boxes, self.layers, self.parts = kind, origin, way, shape, list(boxes), [], []
 
     def far(self, p):
         """How far the point is from the surface, with a sign for its side."""
@@ -125,7 +127,7 @@ class Surface:
 
     def moved(self, motion):
         out = Surface(self.kind, motion.point(self.origin), self.way and motion.way(self.way), self.shape, *map(motion.box, self.boxes))
-        out.layers = [one.moved(motion) for one in self.layers]
+        out.layers, out.parts = ([one.moved(motion) for one in some] for some in (self.layers, self.parts))
         return out
 
     @property
@@ -241,6 +243,7 @@ def layered(old, new, most):
         for layer in layers:
             if all(min(abs(layer.far(q) - one.far(q)), abs(layer.far(q) + one.far(q))) <= most for q in spots):
                 layer.boxes += one.boxes
+                layer.parts += alone(one).parts
                 break
         else:
             layers.append(alone(one))
@@ -248,10 +251,26 @@ def layered(old, new, most):
 
 
 def alone(surface):
-    """The same surface, with a list of its own for more boxes."""
+    """The same surface, with lists of its own for more boxes and parts."""
     out = copy.copy(surface)
-    out.boxes, out.layers = list(surface.boxes), []
+    out.boxes, out.layers, out.parts = list(surface.boxes), [], list(surface.parts)
+    if not out.parts:
+        part = copy.copy(out)
+        part.boxes, part.parts = list(out.boxes), []
+        out.parts.append(part)
     return out
+
+
+def blurred(a, b, fine):
+    """Do two layers of a surface have faces beside each other, with a gap that is more than rounding? A flat face is only as exact as it is long, so what
+    counts is how far they are from each other where both of them are."""
+    for one, two in itertools.product(a.parts, b.parts):
+        for x, y in itertools.product(one.boxes, two.boxes):
+            if solid.meet(solid.grown(x, fine), y):
+                both = zip(map(max, x[0], y[0]), map(min, x[1], y[1]))
+                if one.kind != "plane" or any(min(abs(one.far(q) - two.far(q)), abs(one.far(q) + two.far(q))) > fine / 20 for q in itertools.product(*both)):
+                    return True
+    return False
 
 
 class Along:
@@ -398,9 +417,9 @@ def touching(a, b):
 # Where a curve goes through other surfaces.
 
 
-def zeros(c, exact=None):
+def zeros(c, exact=None, noise=0.0):
     """The zeros of a polynomial between -1 and 1, between those of its derivative. Lowest power first. `exact` gives its value at a place
-    where it is almost zero, or 0 if that is no more than rounding."""
+    where it is almost zero, or 0 if that is no more than rounding. By `noise` of its largest coefficient the polynomial may be off."""
     top = max(map(abs, c))
     while len(c) > 1 and abs(c[-1]) <= 1e-14 * top:
         c = c[:-1]
@@ -415,8 +434,9 @@ def zeros(c, exact=None):
 
     marks = [-1.0, *zeros([k * v for k, v in enumerate(c)][1:]), 1.0]
     # Where it only touches zero, rounding could make two zeros of it, a little to both sides, or none at all. A place too many
-    # does no harm.
-    touches = [x for x in marks[1:-1] if abs(f(x)) <= 1e-6 * top]
+    # does no harm. But a small ring is almost touched by a long line everywhere near it, so where the sign is certain, that decides.
+    clear = max(1e-12, 100 * noise) * top
+    touches = [x for x in marks[1:-1] if abs(f(x)) <= 1e-6 * top and not (exact and abs(f(x)) > clear and abs(v := exact(x)) > clear and v * f(x) > 0)]
     out, reach = list(touches), dict.fromkeys(touches, 1e-5)
     for x in touches if exact else ():
         # Two real zeros can also be this close, as at a very narrow hole. The polynomial does not tell them apart, and its value does.
@@ -490,9 +510,12 @@ class Curve:
             p = self.place(t)
             return 0.0 if abs(s.far(p)) <= 1e-13 * max(map(abs, (*p, *s.origin))) else s.smooth(p)
 
+        # The places are rounded as much as their largest coordinate is.
+        large = max(map(abs, (*self.place(self.low), *self.place(self.high), *s.origin)))
+        noise = lambda size: 1e-16 * (1 + 2 * s.degree * large / size)
         if not self.round:
             middle, half = (self.low + self.high) / 2, (self.high - self.low) / 2
-            found = zeros(fitted(lambda x: s.smooth(self.place(middle + half * x)), s.degree), lambda x: exact(middle + half * x))
+            found = zeros(fitted(lambda x: s.smooth(self.place(middle + half * x)), s.degree), lambda x: exact(middle + half * x), noise(half))
             return [middle + half * x for x in found]
         # Four quarters that overlap a little, so that nothing falls between two of them.
         out, tan = [], math.tan(math.pi / 8 * 1.001)
@@ -503,7 +526,7 @@ class Curve:
                 x *= tan
                 return s.smooth(self.place(start + 2 * math.atan(x))) * (1 + x * x) ** s.degree
 
-            found = zeros(fitted(f, 2 * s.degree), lambda x: exact(start + 2 * math.atan(x * tan)) * (1 + (x * tan) ** 2) ** s.degree)
+            found = zeros(fitted(f, 2 * s.degree), lambda x: exact(start + 2 * math.atan(x * tan)) * (1 + (x * tan) ** 2) ** s.degree, noise(self.spot[0]))
             out += [(start + 2 * math.atan(x * tan)) % TURN for x in found]
         return out
 
@@ -572,8 +595,7 @@ class Edges:
         self.body, self.fine, self.within = body, 10 * body.sure, within
         self.surfaces = merged([s for piece in body.pieces() for s in faces(piece)], self.fine)
         # Is there a slit so thin that its two sides count as one? Then all of this is wrong beside it.
-        self.blurred = any(solid.meet(solid.grown(x, self.fine), y) for s in self.surfaces for a, b in itertools.combinations(s.layers, 2)
-                           for x in a.boxes for y in b.boxes)
+        self.blurred = any(blurred(a, b, self.fine) for s in self.surfaces for a, b in itertools.combinations(s.layers, 2))
         # `unclear` is those of `others` that may meet in a line all the same.
         self.known, self.others, self.unclear = [], [], []
         # The pairs that are seen in one view, and the parts of all curves between the places where something may change.
@@ -1047,25 +1069,24 @@ class Blend:
         if not min(lengths) > 0:
             raise Impossible("a blend has a size above zero")
         if body.lost():
-            self.edges, self.zones = Edges(body, body.within), grown(body.zones(), 3 * self.size)
+            self.edges, self.zones = Edges(body, body.within), grown(body.zones(), self.unknown(body))
             return
         if self.uneven:
             # It names faces too, and shells know how to find those.
             from shells import Skin
             self.skin = Skin(body)
+        self.unclear = []
         self.edges = edges = edges or (self.skin.edges if self.uneven else Edges(body, body.within))
         self.fine = edges.fine
-        # At most this far from both faces does a blend change anything.
-        anywhere = [Everywhere(edges.surfaces, 3 * self.size)] + grown(body.zones(), 3 * self.size)
         if edges.blurred or min(self.size, *map(slit, body.pieces())) < TINY * self.fine:
             # The steps with which the edges are felt out would be as large as the blend or the slit.
-            self.zones = anywhere
+            self.give_up(body)
             return
         chosen, others = [], []
         if like is not None:
             found = [[edge for edge in edges.known if again(edge, old, self.fine)] for old in like]
             if not all(found):
-                self.zones = anywhere
+                self.give_up(body)
                 return
             chosen = [edge for edge in edges.known if any(edge is one for some in found for one in some)]
         elif not step["edges"]:
@@ -1073,17 +1094,33 @@ class Blend:
         for selector in step["edges"] if like is None else ():
             found = named(edges, selector)
             if found is None:
-                self.zones = anywhere
+                self.give_up(body)
                 return
             chosen += [e for e in found[0] if not any(e is c for c in chosen)]
             others += found[1]
-        self.chosen = self.carried_on(chosen)
+        chosen = self.carried_on(chosen)
+        if others and self.goes_on(chosen, others):
+            self.give_up(body)
+            return
+        self.chosen, self.unclear = chosen, others
         self.sizes = self.uneven_sizes() if self.uneven else [(self.size, self.size)] * len(self.chosen)
         self.size = max([self.size] + [max(two) for two in self.sizes if two])
-        # On an edge that nobody looked for, an angle can reach any distance.
-        most = 3 * self.size if "angle" not in step else math.dist(*body.box())
-        self.zones += [Pair(a, b, most) for a, b in others] + grown(body.zones(), most)
+        if others or body.zones() or None in self.sizes:
+            most = self.unknown(body)
+            self.zones += [Pair(a, b, most) for a, b in others] + grown(body.zones(), most)
         self.ready = True
+
+    def unknown(self, body):
+        """How far from both faces a blend can change anything along an edge that nobody has looked at. With an angle that is any distance, and from then on
+        the size of the blend says so too."""
+        if "angle" in self.step:
+            self.size = max(self.size, math.dist(*body.box()))
+        return 3 * self.size
+
+    def give_up(self, body):
+        """Nothing is known about which edges get the blend."""
+        most = self.unknown(body)
+        self.zones = [Everywhere(self.edges.surfaces, most)] + grown(body.zones(), most)
 
     def early(self):
         """The chosen edges that are the only convex or the only hollow one of three at one of their ends, where another chosen one meets them."""
@@ -1171,7 +1208,31 @@ class Blend:
         for p, onward in tips(edge):
             sides = [side.surface for side in edge.sides]
             others = [s for s in self.edges.surfaces if s.close(p) <= 100 * self.fine and s not in sides]
-            yield Joint(edge, p, onward, others)
+            yield Joint(edge, p, onward, [s for s in others if len(others) == 1 or self.faced(s, p, sides + others)])
+
+    def faced(self, s, p, surfaces):
+        """Has a plane a face at a corner of these surfaces? The wall of a hollow can go exactly through a corner of the outside, and end before it. If that is
+        not clear, it has one."""
+        if any(o.kind != "plane" for o in surfaces):
+            return True
+        x = unit(cross(s.way, (1, 0, 0) if abs(s.way[0]) < 0.7 else (0, 1, 0)))
+        y, turns, step = cross(s.way, x), [], 1000 * self.fine
+        for o in surfaces:
+            if o is not s:
+                way = cross(s.way, o.way)
+                turns += [math.atan2(k * dot(way, y), k * dot(way, x)) % TURN for k in (1, -1)]
+        turns.sort()
+        # In each of the sectors between the others the plane is a face everywhere or nowhere.
+        for a, b in zip(turns, turns[1:] + [turns[0] + TURN]):
+            q = at(p, (step * math.cos((a + b) / 2), x), (step * math.sin((a + b) / 2), y))
+            if b - a < 1e-9:
+                continue
+            if any(abs(o.far(q)) < 30 * self.fine for o in surfaces if o is not s):
+                return True
+            seen = [self.edges.body.inside(at(q, (k * 10 * self.fine, s.way))) for k in (1, -1)]
+            if None in seen or seen[0] is not seen[1]:
+                return True
+        return False
 
     def meet(self, a, b):
         return math.dist(a.spot, b.spot) <= 100 * self.fine
@@ -1190,6 +1251,10 @@ class Blend:
                 self.near += [(joint, pair) for pair in self.edges.others if all(s.close(joint.spot) <= 100 * self.fine for s in pair)]
             k += 1
         return chosen
+
+    def goes_on(self, chosen, pairs):
+        """Can a blend get to yet another edge from these pairs of surfaces? Nobody knows where the edges of a pair end, so nobody knows which one."""
+        return any(all(e is not c for c in chosen) for e in self.edges.known) or any(pair not in pairs for pair in self.edges.others)
 
     def outline(self, edge, sizes):
         """The section of the blend along an edge. None if that is not decided."""
@@ -1239,8 +1304,11 @@ class Blend:
             self.room(body, edge, shape, limits, walls, mine)
             (self.cut if edge.convex else self.fill).append(piece)
             made.append((edge, shape, limits, walls, mine, piece))
-        self.zones += [Pair(*pair, 3 * self.size * (3 if "angle" in self.step else 1)) for joint, pair in self.near
-                       if not any(self.meet(joint, one) and all(s in rounds for s in pair) for one, rounds in self.creases)]
+        left = [pair for joint, pair in self.near if not any(self.meet(joint, one) and all(s in rounds for s in pair) for one, rounds in self.creases)]
+        if left:
+            most = self.unknown(body)
+            on = self.goes_on(self.chosen, left + self.unclear)
+            self.zones += [Everywhere(self.edges.surfaces, most)] if on else [Pair(*pair, most) for pair in left]
         corners = [(None, None, None, None, rest.joints, rest) for rest in self.rests if self.settled(body, rest, made)]
         for one in made:
             self.apart(*one, made + corners)
@@ -1559,6 +1627,10 @@ class Blend:
                 else:
                     ways = (minus(curve.view.place(go(q, 1, way), (a + b) / 2), p) for way in (ball, back))
                     touches = self.reaches(body, p, *ways, edge.convex, [side.surface for side in sides])
+                if touches is None and (b - a) * wide <= GRAZED and any(s and s.kind != "plane" and not squeezed(
+                        [line.place(t) for t in (a, b)], (s,), self.fine) for s in (one, two)):
+                    # The line just touches a round wall, and rounding moves that place far along it. All of this is on the wall too.
+                    continue
                 if touches is None:
                     self.zones.append(Pair(edge.sides[0].surface, edge.sides[1].surface, 3 * self.size))
                     return
@@ -1591,14 +1663,15 @@ class Blend:
         """Two blends need a face each, or share one exactly. Around a corner that has more than one, they take a part of an edge from
         each other. If they take all of it, there is no room. A part anywhere else is not decided, nor is it
         whether nothing is left or very little."""
-        others, foreign, corner = [], [], [False, False]
+        others, foreign, corner, beside = [], [], [False, False], []
         for *strip, its, other in made:
             here = [any(self.meet(joint, x) for x in its) for joint in joints]
             if other is piece or not hasattr(other, "sketch") and any(here):
                 continue
             if solid.meet(piece.box, other.box):
                 others.append((strip, other))
-                foreign += [(strip, other)] * (not any(here))
+                foreign += [(strip, other, its)] * (not any(here))
+                beside += [(strip, its, here)] * (any(here) and strip[0] is not None)
                 corner = [a or b for a, b in zip(corner, here)] or corner
         near = [s for _, other in others for s in faces(other)] + self.edges.surfaces
         low, high, view = max(edge.low, limits[0]), min(edge.high, limits[1]), edge.curve.view
@@ -1614,8 +1687,18 @@ class Blend:
                 if not known:
                     return None
                 # Close to the end of its strip on this face a blend is so thin that its depth says nothing.
-                return any(other.value(p) > 100 * self.fine for _, other in some for p in known) or any(
-                    strip[0] and overlap_on(side.surface, spots[1], *strip) > self.fine for strip, _ in some)
+                return any(other.value(p) > 100 * self.fine for _, other, *_ in some for p in known) or any(
+                    strip[0] and overlap_on(side.surface, spots[1], *strip) > self.fine for strip, *_ in some)
+
+            def between(t, strip, its):
+                """Does the blend on a short edge between this one and another one take the place where these two meet? All three have to share a flat face and
+                be straight. Whether that blend has something left on both of its faces, `apart` finds out for itself."""
+                if edge.curve.round or side.surface.kind != "plane" or not strip[0]:
+                    return False
+                return any(here[t > low] and not middle[0].curve.round and middle[0].convex is edge.convex is strip[0].convex
+                           and all(any(x.surface is side.surface for x in e.sides) for e in (middle[0], strip[0]))
+                           and any(self.meet(a, b) for a in ends for b in its)
+                           and overlap_on(side.surface, view.place(q, t), *middle) > self.fine for middle, ends, here in beside)
 
             def before(t):
                 """Is this place on the face, and not past a wall that ends the blend?"""
@@ -1638,7 +1721,7 @@ class Blend:
                 marks = [t for t, _ in self.marks(Curve(view, q, *limits), near + [wall for wall, _ in walls])]
                 for t in ((a + b) / 2 for a, b in zip(marks, marks[1:]) if b - a > short):
                     if not low < t < high and before(t):
-                        unclear = unclear or hit(t, 0.0, foreign)
+                        unclear = unclear or any(hit(t, 0.0, [one]) and not between(t, one[0], one[2]) for one in foreign)
             if unclear:
                 self.zones.append(Pair(edge.sides[0].surface, edge.sides[1].surface, 3 * self.size))
                 return

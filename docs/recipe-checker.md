@@ -90,6 +90,7 @@ It also decides [where edges end and meet](protocol.md#where-edges-end-and-meet)
 - one flat or cylindrical face that ends the edge, straight or slanted
 - an edge that goes on along a tangent outline
 - two blends that meet while the third edge stays sharp
+- two that would meet beyond a short edge between them, when the blend on that edge takes the place, as at the foot of walls that lean with bevels at the corners
 - fillets on all edges of a corner between flat faces, however many, all convex or all hollow
 - fillets on convex and hollow edges that meet. The odd ones come first, so this step is carried out as several
 - the flat corner of three equal chamfers
@@ -100,15 +101,15 @@ The fillet takes, or fills, all that is farther from this shape than the radius.
 
 **It does not decide** what is close to
 
-- an edge of any other form, such as where two cylinders cross, or a round face meets a slanted one
+- an edge of any other form, such as where two cylinders cross, or a round face meets a slanted one. The foot of a rounded corner between two walls that lean is one
 - a corner that the [protocol leaves open](protocol.md#corners-without-an-answer), or whose faces are almost across one plane
 - a crease between fillets of two radii, one for a ball just as large as those two fillets, and one that runs into something before it fades out
 - a corner of three unequal chamfers
 - a chamfer beside a round face that is parallel to its edge, or around an arc that is smaller than the chamfer
-- an edge of which other blends take a part that does not start at a corner where they meet, or all but very little
+- an edge of which other blends take a part that does not start at a corner where they meet, or all but very little. At the foot of walls that lean this happens when the blend there is wider than the bevels at the corners
 - a blend smaller than 10⁻⁹ of the largest coordinate, or any blend after a revolve that leaves a gap this small in a whole turn
 - a blend in a part with a slit or a wall that is thinner than 10⁻¹³ of the largest coordinate. Two faces that are closer than 10⁻¹⁴ of it count as one, because rounding could be the reason
-- all edges, when it is not clear which one a step names.
+- all edges, when it is not clear which one a step names, or along which ones the blend goes on.
 
 It names the steps with such places, and decides all other points. The history can still be the same part, because that does not depend on what the steps make.
 
@@ -230,6 +231,7 @@ Asked for a point of a history with such an edit, it answers "not decided" and e
   rounded corner. Each one is caught, with a point that proves it.
 - **Sweeps, lofts, extrusions up to a face, unequal chamfers and drafts by hand**: each against a formula of its own for whether a point is inside, and most against the volume from a closed form. All of them small,
   large, far from the origin and turned in space. For lofts with arcs in planes that lean, against points that are put on the side one by one.
+- **Housings by hand**: rounded boxes with a hollow and blends along one to three of its rims, and walls that lean with bevels at the corners and along the foot, solid and hollow, in several orders of the steps. Each against a formula of its own.
 - **Mistakes in them, and in fillets and chamfers**, 47 kinds: a section, a hole or a wall left out, corners paired one place round, a loft or a route the other way, a bend left sharp or a corner rounded, a route cut short, a profile that does not turn with
   the route, distances swapped, an angle or a draft to the wrong side, another plane, a pin that stops at the wrong face, a radius that is 2.5% off, an edge at a corner left sharp, and edges in the wrong order. **Each one is caught twice**: by comparing, with a point that proves it, and by the landmarks alone.
 - **Lines that almost touch a surface**: 1,500 of them near a ball, a cylinder or a cone, from up to 80 m away, against numbers with 70 digits. Each ends in the right place, or misses. Only one
