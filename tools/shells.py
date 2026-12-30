@@ -263,6 +263,8 @@ class Skin:
         self.fine = self.edges.fine
         # How far beside a face to look which side of it is inside.
         self.step = 1000 * self.fine
+        # Between two surfaces that are closer to each other than this, such as those of a very thin slit, it cannot look. Then nothing is known.
+        self.thin = self.close(10 * self.step)
         self.sheets = [Sheet(s) for s in self.edges.surfaces]
         self.sheet = {id(sheet.surface): sheet for sheet in self.sheets}
         # Where more than two faces meet along a line.
@@ -286,6 +288,14 @@ class Skin:
         # What lies all in a place that the body does not decide says nothing more.
         self.odd = [seam for seam in self.odd if not all(map(self.dark, [seam.curve.place(seam.middle())] + seam.points()))]
         self.shown = [one for one in self.crosses if not all(map(self.dark, one.spots))]
+
+    def close(self, room):
+        """Are two surfaces of the same kind nearly the same, where both have faces?"""
+        for a, b in itertools.combinations(self.edges.surfaces, 2):
+            if a.kind == b.kind != "ruled" and a.degree == b.degree and abs(a.far(b.origin if b.kind == "plane" else b.spots()[0])) <= room:
+                if all(abs(a.far(p)) <= room for p in b.spots()) and any(solid.meet(solid.grown(x, room), y) for x in a.boxes for y in b.boxes):
+                    return True
+        return False
 
     def dark(self, p, least=0.0):
         """Is a point this deep in a place that the body does not decide?"""
@@ -1045,6 +1055,8 @@ class Skin:
 
     def named(self, selectors):
         """The faces that are open for certain, and those that may be."""
+        if self.thin and selectors:
+            return [], self.all_faces()
         sure, maybe = [], []
         for selector in selectors:
             if selector["type"] == "through":
@@ -1655,8 +1667,8 @@ class Shell:
             return
         self.skin = Skin(body)
         self.skin.dims = [Dim(zone, self.size) for zone in self.skin.zones]
-        if not self.skin.sheets:
-            # The body itself is not decided anywhere.
+        if self.skin.thin or not self.skin.sheets:
+            # The body itself is not decided anywhere, or has walls or slits that are too thin.
             self.cores, self.zones = [], [self.everywhere()]
             return
         sure, maybe = self.skin.named(step["open"])

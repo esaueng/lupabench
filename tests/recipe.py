@@ -1392,7 +1392,7 @@ class Shells(unittest.TestCase):
         block, round_ = step("block", "new", box(0, 0, 100, 60)) | dict(to=26), edges("round", "fillet", 8, dict(type="parallel", direction=UP))
         # On the rounding, and half a millimetre inside it.
         on, deep = 8 - 8 * math.sqrt(0.5), 8 - 7.5 * math.sqrt(0.5)
-        for x, thin in (0, 5e-8), (0, 1e-6), (0, 1e-3), (90000, 1e-5):
+        for x, thin in (0, 6e-11), (0, 3e-9), (0, 5e-8), (0, 1e-6), (0, 1e-3), (90000, 5e-8), (90000, 2.7e-6), (90000, 1e-5), (90000, 1e-3):
             slit = step("slit", "cut", box(-1, -1, 12, 12)) | {"from": 13, "to": 13 + thin}
             for opened in (x + on, on, 6), [-2, -2, -1]:
                 with self.subTest(x=x, thin=thin, opened=opened):
@@ -1400,6 +1400,16 @@ class Shells(unittest.TestCase):
                     body = Body(steps.design(moved(made, x) if x else made))
                     self.assertIn(body.side((x + deep, deep, 6)), (None, False))
                     self.assertIn(body.side((x + deep, deep, 20)), (None, True))
+
+    def test_a_slit_has_walls(self):
+        """However thin it is, there is a wall above and below it. Where that cannot be told, nothing is decided."""
+        for x, thin, sure in (0, 6e-11, False), (0, 3e-9, False), (0, 1e-6, True), (90000, 1e-6, False), (90000, 1e-5, False), (90000, 1e-3, True):
+            slit = step("slit", "cut", box(-1, -1, 40, 102)) | {"from": 13, "to": 13 + thin}
+            made = one(step("block", "new", box(0, 0, 100, 60)) | dict(to=26), slit, hollow(2))
+            body = Body(steps.design(moved(made, x) if x else made))
+            for z, inside in (12.5, True), (13.5, True), (7, False), (19, False):
+                with self.subTest(x=x, thin=thin, z=z):
+                    self.assertIs(body.side((x + 20, 30, z)), inside if sure else None)
 
     def test_a_slit_in_a_housing_that_leans(self):
         """The same where the rounding has edges that are no simple curve."""
