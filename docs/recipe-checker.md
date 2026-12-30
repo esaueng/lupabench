@@ -162,6 +162,7 @@ fewer when they already show that another face is farther. If this leaves open w
 - an inside corner with a rounding of at most the thickness right beside it, so that the copies would meet somewhere else
 - an edge between two faces that are almost parallel, when the search for it gives up
 - a part with a curved side of a loft: there nothing about the shell is decided
+- a slit or a wall that is thinner than a billionth of the size of the part or its distance from the origin, such as 0.0001 mm at 100,000 mm: there nothing about the shell is decided either
 - the end of a wall under an open face, where the edge between that face and a kept one is not decided
 - a place that an earlier blend does not decide.
 
