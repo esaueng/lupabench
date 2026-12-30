@@ -1158,6 +1158,12 @@ def hollow(size, *selectors, needs=("block",), name="hollow"):
 UP, DOWN = [0, 0, 1], [0, 0, -1]
 
 
+def slits(x0, y0, x1, y1, thin):
+    """A slit of a block that is 26 high, alone and after a cut elsewhere that begins at the height where the slit ends."""
+    slit = step("slit", "cut", box(x0, y0, x1, y1)) | {"from": 13, "to": 13 + thin}
+    return [slit], [step("other", "cut", box(60, 30, 65, 35)) | {"from": 13 + thin, "to": 30}, slit]
+
+
 class Shells(unittest.TestCase):
     """The walls and the hollows, worked out by hand from the protocol."""
 
@@ -1393,10 +1399,9 @@ class Shells(unittest.TestCase):
         # On the rounding, and half a millimetre inside it.
         on, deep = 8 - 8 * math.sqrt(0.5), 8 - 7.5 * math.sqrt(0.5)
         for x, thin in [(0, 1e-12), (0, 6e-12), (0, 6e-11), (0, 3e-9), (0, 5e-8), (0, 1e-6), (0, 1e-3)] + [(90000, thin) for thin in (1e-9, 5.4e-9, 5e-8, 2.7e-6, 1e-5, 1e-3)]:
-            slit = step("slit", "cut", box(-1, -1, 12, 12)) | {"from": 13, "to": 13 + thin}
-            for opened in (x + on, on, 6), [-2, -2, -1]:
-                with self.subTest(x=x, thin=thin, opened=opened):
-                    made = one(block, round_, slit, hollow(1, opened))
+            for cuts, opened in itertools.product(slits(-1, -1, 12, 12, thin), ((x + on, on, 6), [-2, -2, -1])):
+                with self.subTest(x=x, thin=thin, cuts=len(cuts), opened=opened):
+                    made = one(block, round_, *cuts, hollow(1, opened))
                     body = Body(steps.design(moved(made, x) if x else made))
                     self.assertIn(body.side((x + deep, deep, 6)), (None, False))
                     self.assertIn(body.side((x + deep, deep, 20)), (None, True))
@@ -1405,23 +1410,41 @@ class Shells(unittest.TestCase):
         """However thin it is, there is a wall above and below it. Where that cannot be told, nothing is decided."""
         near, far = [(1e-12, False), (6e-12, False), (6e-11, False), (3e-9, False), (1e-6, True)], [(1e-9, False), (5.4e-9, False), (1e-6, False), (1e-5, False), (1e-3, True)]
         for x, thin, sure in [(0, *one) for one in near] + [(90000, *one) for one in far]:
-            slit = step("slit", "cut", box(-1, -1, 40, 102)) | {"from": 13, "to": 13 + thin}
-            made = one(step("block", "new", box(0, 0, 100, 60)) | dict(to=26), slit, hollow(2))
-            body = Body(steps.design(moved(made, x) if x else made))
-            for z, inside in (12.5, True), (13.5, True), (7, False), (19, False):
-                with self.subTest(x=x, thin=thin, z=z):
-                    self.assertIs(body.side((x + 20, 30, z)), inside if sure else None)
+            for cuts in slits(-1, -1, 40, 102, thin):
+                made = one(step("block", "new", box(0, 0, 100, 60)) | dict(to=26), *cuts, hollow(2))
+                body = Body(steps.design(moved(made, x) if x else made))
+                for z, inside in (12.5, True), (13.5, True), (7, False), (19, False):
+                    with self.subTest(x=x, thin=thin, cuts=len(cuts), z=z):
+                        self.assertIs(body.side((x + 20, 30, z)), inside if sure else None)
 
     def test_a_blend_beside_a_slit(self):
         """A slit ends the edge below it, however thin it is. So the edge above it stays sharp."""
         block = step("block", "new", box(0, 0, 100, 60)) | dict(to=26)
         for x, thin, sure in (0, 1e-12, False), (0, 6e-12, False), (0, 2e-9, True), (0, 1e-3, True), (90000, 1e-9, False), (90000, 5.4e-9, False), (90000, 1e-6, True):
-            slit = step("slit", "cut", box(-1, -1, 12, 12)) | {"from": 13, "to": 13 + thin}
-            for kind in "fillet", "chamfer":
-                with self.subTest(x=x, thin=thin, kind=kind):
-                    made = one(block, slit, edges("blend", kind, 8, dict(type="through", point=[x, 0, 6])))
+            for cuts, kind in itertools.product(slits(-1, -1, 12, 12, thin), ("fillet", "chamfer")):
+                with self.subTest(x=x, thin=thin, cuts=len(cuts), kind=kind):
+                    made = one(block, *cuts, edges("blend", kind, 8, dict(type="through", point=[x, 0, 6])))
                     body = Body(steps.design(moved(made, x) if x else made))
                     self.assertEqual([body.side((x + 1, 1, z)) for z in (6, 20)], [False, True] if sure else [None, None])
+
+    def test_random_cuts_at_almost_the_same_height(self):
+        """In any order, and one of them is a slit through the edge. Nothing that is decided may be wrong."""
+        draw, block, places = random.Random(1), step("block", "new", box(0, 0, 100, 60)) | dict(to=26), [(60, 30, 65, 35), (80, 10, 85, 15), (80, 45, 85, 50)]
+        for turn in range(150):
+            x = draw.choice((0, 90000))
+            sure = 1e-14 * (x + 100)
+            heights = [13 + k * sure * draw.choice((0.3, 1, 3, 100, 1e4, 1e7)) * draw.uniform(0.5, 1) for k in range(6)]
+            low, high = sorted(draw.sample(heights, 2))
+            if high - low < 1.05 * sure:
+                continue
+            cuts = [step(f"cut{k}", "cut", box(*place)) | {"from": draw.choice(heights), "to": 30} for k, place in enumerate(places[:draw.randint(0, 3)])]
+            cuts.insert(draw.randint(0, len(cuts)), step("slit", "cut", box(-1, -1, 12, 12)) | {"from": low, "to": high})
+            blend = edges("blend", draw.choice(("fillet", "chamfer")), 8, dict(type="through", point=[x, 0, 6]))
+            made = one(block, *cuts, blend)
+            body = Body(steps.design(moved(made, x) if x else made))
+            with self.subTest(turn=turn, x=x, thin=high - low):
+                self.assertIn(body.side((x + 1, 1, 6)), (None, False))
+                self.assertIn(body.side((x + 1, 1, 20)), (None, True))
 
     def test_a_slit_in_a_housing_that_leans(self):
         """The same where the rounding has edges that are no simple curve."""

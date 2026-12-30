@@ -92,11 +92,11 @@ def tangent(profile, p):
 
 class Surface:
     """A plane, a ball, or a profile that is turned about an axis: a line for a cylinder or a cone, and a
-    circle for a ring. It keeps the boxes of all faces that lie on it. It is `blurred` if some of them lie on another one that is
-    too close to tell from it."""
+    circle for a ring. It keeps the boxes of all faces that lie on it. If some of these are farther apart than rounding explains, but too
+    close to tell which one a point is on, it has `layers`: a surface for each place, with the boxes of the faces there."""
 
     def __init__(self, kind, origin, way=None, shape=None, *boxes):
-        self.kind, self.origin, self.way, self.shape, self.boxes, self.blurred = kind, origin, way, shape, list(boxes), False
+        self.kind, self.origin, self.way, self.shape, self.boxes, self.layers = kind, origin, way, shape, list(boxes), []
 
     def far(self, p):
         """How far the point is from the surface, with a sign for its side."""
@@ -125,7 +125,7 @@ class Surface:
 
     def moved(self, motion):
         out = Surface(self.kind, motion.point(self.origin), self.way and motion.way(self.way), self.shape, *map(motion.box, self.boxes))
-        out.blurred = self.blurred
+        out.layers = [one.moved(motion) for one in self.layers]
         return out
 
     @property
@@ -223,7 +223,7 @@ def merged(surfaces, fine):
         kind, degree, spots = new.kind, new.degree, new.spots()
         for old in out:
             if old.kind == kind and old.degree == degree and all(abs(old.far(p)) <= fine for p in spots):
-                old.blurred = old.blurred or new.blurred or apart(old, new, fine)
+                layered(old, new, fine / 20)
                 old.boxes += new.boxes
                 break
         else:
@@ -231,14 +231,19 @@ def merged(surfaces, fine):
     return out
 
 
-def apart(a, b, fine):
-    """Are two surfaces that count as one farther from each other than rounding explains, where both have faces? Then there may be a slit between
-    them. Rounding stays well below the limit, half of what a body calls `sure`. So any two that count as one without this are closer than that."""
-    for q in (q for box in b.boxes for q in itertools.product(*zip(*box))):
-        one, two = a.far(q), b.far(q)
-        if min(abs(one - two), abs(one + two)) > fine / 20:
-            return any(solid.meet(solid.grown(x, fine), y) for x in a.boxes for y in b.boxes)
-    return False
+def layered(old, new, most):
+    """Keep faces apart that are to count as one, if they are farther from each other than rounding explains. That stays well below `most`, which
+    is half of what a body calls `sure`. So any two in one layer are closer than that."""
+    layers = old.layers or [Surface(old.kind, old.origin, old.way, old.shape, *old.boxes)]
+    for one in new.layers or [new]:
+        spots = [q for box in one.boxes for q in itertools.product(*zip(*box))]
+        for layer in layers:
+            if all(min(abs(layer.far(q) - one.far(q)), abs(layer.far(q) + one.far(q))) <= most for q in spots):
+                layer.boxes += one.boxes
+                break
+        else:
+            layers.append(Surface(one.kind, one.origin, one.way, one.shape, *one.boxes))
+    old.layers = layers
 
 
 class Along:
@@ -559,7 +564,8 @@ class Edges:
         self.body, self.fine, self.within = body, 10 * body.sure, within
         self.surfaces = merged([s for piece in body.pieces() for s in faces(piece)], self.fine)
         # Is there a slit so thin that its two sides count as one? Then all of this is wrong beside it.
-        self.blurred = any(s.blurred for s in self.surfaces)
+        self.blurred = any(solid.meet(solid.grown(x, self.fine), y) for s in self.surfaces for a, b in itertools.combinations(s.layers, 2)
+                           for x in a.boxes for y in b.boxes)
         # `unclear` is those of `others` that may meet in a line all the same.
         self.known, self.others, self.unclear = [], [], []
         # The pairs that are seen in one view, and the parts of all curves between the places where something may change.
