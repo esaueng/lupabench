@@ -881,6 +881,16 @@ class Grown:
         return self.zone.gap(p) - self.r
 
 
+def grown(zones, r):
+    """These zones and what is close to them. Of a zone that has grown before, only the largest one counts, or there would be twice as many after every blend."""
+    most = {}
+    for zone in zones:
+        first, size = (zone.zone, zone.r) if isinstance(zone, Grown) else (zone, 0.0)
+        if id(first) not in most or most[id(first)][1] < size:
+            most[id(first)] = first, size
+    return [Grown(first, size + r) for first, size in most.values()]
+
+
 class Elsewhere:
     """The same in a copy of the body."""
 
@@ -1007,7 +1017,7 @@ class Blend:
         if not min(lengths) > 0:
             raise Impossible("a blend has a size above zero")
         if body.lost():
-            self.edges, self.zones = Edges(body, body.within), [Grown(z, 3 * self.size) for z in body.zones()]
+            self.edges, self.zones = Edges(body, body.within), grown(body.zones(), 3 * self.size)
             return
         if self.uneven:
             # It names faces too, and shells know how to find those.
@@ -1016,7 +1026,7 @@ class Blend:
         self.edges = edges = edges or (self.skin.edges if self.uneven else Edges(body, body.within))
         self.fine = edges.fine
         # At most this far from both faces does a blend change anything.
-        anywhere = [Everywhere(edges.surfaces, 3 * self.size)] + [Grown(z, 3 * self.size) for z in body.zones()]
+        anywhere = [Everywhere(edges.surfaces, 3 * self.size)] + grown(body.zones(), 3 * self.size)
         if min(self.size, *map(slit, body.pieces())) < TINY * self.fine:
             # The steps with which the edges are felt out would be as large as the blend or the slit.
             self.zones = anywhere
@@ -1042,7 +1052,7 @@ class Blend:
         self.size = max([self.size] + [max(two) for two in self.sizes if two])
         # On an edge that nobody looked for, an angle can reach any distance.
         most = 3 * self.size if "angle" not in step else math.dist(*body.box())
-        self.zones += [Pair(a, b, most) for a, b in others] + [Grown(z, most) for z in body.zones()]
+        self.zones += [Pair(a, b, most) for a, b in others] + grown(body.zones(), most)
         self.ready = True
 
     def early(self):

@@ -6,6 +6,7 @@ where the copy of the face beside it is carried on. Every other point is in the 
 copies and open faces and nowhere else, so between those the answer cannot change. See docs/recipe-checker.md."""
 
 from collections import defaultdict, namedtuple
+import copy
 import heapq
 import itertools
 import math
@@ -234,6 +235,19 @@ def within_reach(piece, p, r):
     return not isinstance(base, (solid.Extrusion, solid.Revolution)) or piece.value(p) >= -r
 
 
+def single(piece):
+    """The same piece for each line, arc and circle of its sketch, with nothing else in it. None if it is not made of one sketch."""
+    if isinstance(piece, solid.Moved):
+        return [one and solid.Moved(one, piece.motion) for one in single(piece.base)]
+    if not isinstance(piece, (solid.Extrusion, solid.Revolution)):
+        return [None]
+    (outer, holes, skip), out = piece.sketch, []
+    for part in (part for some in (outer, *holes) for part in some if part not in skip):
+        out.append(copy.copy(piece))
+        out[-1].sketch = [part], [], ()
+    return out
+
+
 def height(surface, p):
     """The place along the line that is turned to a cylinder or a cone."""
     _, a, b = surface.shape
@@ -312,6 +326,7 @@ class Skin:
 
     def join(self, curve, spans):
         found, short = [], 200 * self.fine / (curve.spot[0] if curve.round else 1)
+        spans = self.with_rings(curve, spans)
         if spans and any(section(curve, s) for s in spans[0][2]):
             self.sections.append((curve, spans[0][2]))
         for low, high, on in spans:
@@ -329,6 +344,27 @@ class Skin:
             else:
                 found[0].low = found.pop().low - TURN
         self.seams += found
+
+    def with_rings(self, curve, spans):
+        """The same parts of a circle, but also with a ring that has only some of it: one that is thicker than it is wide goes through its own axis, and
+        past that it has none. So it is where a rounding goes on around a corner that is not twice as large."""
+        for ring in self.edges.surfaces if curve.round else ():
+            if not section(curve, ring) or ring.shape[1][0] >= ring.shape[2] or any(s is ring for _, _, on in spans for s in on):
+                continue
+            # The two places where the circle goes through the axis of the ring.
+            see, r = curve.view, curve.spot[0]
+            across = unit(cross(see.way, ring.way))
+            off = dot(minus(see.place((0.0, curve.spot[1]), 0.0), ring.origin), across)
+            if abs(off) >= r:
+                continue
+            start, turn = math.atan2(dot(across, see.y), dot(across, see.x)), math.acos(-off / r)
+            marks, out = sorted((start + k * turn) % TURN for k in (1, -1)), []
+            for low, high, on in spans:
+                cuts = [low, *(t for t in marks if low < t < high), high]
+                for a, b in zip(cuts, cuts[1:]):
+                    out.append((a, b, on + [ring] if abs(ring.far(curve.place((a + b) / 2))) <= self.fine else on))
+            spans = out
+        return spans
 
     def meeting(self, curve, span, on):
         """The two faces that meet here, and the angle of the material between them. None if there are none."""
@@ -439,13 +475,13 @@ class Skin:
     def crossing(self, a, b):
         """Points along the curve on which two faces meet, or None if they do not."""
         cells = [cell for cell in blends.shared(a.surface, b.surface) if not self.only_joined(a.surface, b.surface, cell)]
-        if not cells or self.only_touching(a.surface, b.surface) or self.only_touching(b.surface, a.surface):
+        if not cells or self.only_touching(a.surface, b.surface) or self.only_touching(b.surface, a.surface) or self.separate(a.surface, b.surface):
             return None
         cells, wide, out, count = [solid.grown(cell, self.fine) for cell in cells], math.inf, [], 0
         most, rough = (FEW_CELLS, VERY_ROUGH) if a.surface.kind == b.surface.kind == "ruled" else (CELLS, ROUGH)
         parts = 20 if any(s.surface.kind == "ruled" and not s.surface.curve for s in (a, b)) else 40
-        # The box of a piece that is turned by less than a whole turn holds all of its rings.
-        rings = [self.having(s.surface) for s in (a, b) if s.surface.kind == "turned" and s.surface.shape[0] == "circle"]
+        # The box of a face that is not flat can hold much more than the face, and there the surface may touch the other one.
+        bent = [pieces for s in (a, b) if s.surface.kind in ("turned", "ball") and (pieces := self.having(s.surface))]
         # Once more from close by, if the curve is much smaller than that.
         while (size := math.dist(*solid.around(*cells)) / parts) < wide / 2:
             wide, out = size, []
@@ -457,7 +493,7 @@ class Skin:
                 middle, half = tuple((x + y) / 2 for x, y in zip(low, high)), math.dist(low, high) / 2
                 if max(abs(s.surface.far(middle)) for s in (a, b)) > half or abs(self.body.value(middle)) > half:
                     continue
-                if not all(any(within_reach(piece, middle, half + self.fine) for piece in pieces) for pieces in rings):
+                if not all(any(within_reach(piece, middle, half + self.fine) for piece in pieces) for pieces in bent):
                     continue
                 if self.dark(middle, half):
                     a.dim = b.dim = True
@@ -535,6 +571,24 @@ class Skin:
                 return True
         return False
 
+    def separate(self, a, b):
+        """Are the faces on two cylinders on different sides of a plane square to one of their axes? Then the two can only have in common what is in that
+        plane, and there one is a circle and the other one an ellipse or two lines. So it is where a rounding ends at a corner that is round too, and where
+        three equal ones meet. More than that they only have by rounding, so a wall is off by no more than that."""
+        if any(s.kind != "turned" or s.shape[0] != "line" or abs(s.shape[2][0]) > 1e-12 for s in (a, b)) or abs(dot(a.way, b.way)) > 0.9:
+            return False
+        for way in (tuple(k * c for c in s.way) for s in (a, b) for k in (1, -1)):
+            if self.most(a, way) + self.most(b, tuple(-c for c in way)) <= self.body.sure / 2:
+                return True
+        return False
+
+    def most(self, surface, way):
+        """How far the faces on a surface go in a direction, at most."""
+        ones = [one for piece in self.having(surface) for one in single(piece)]
+        if None in ones or not ones:
+            return math.inf
+        return max((solid.highest(one, way) for one in ones if any(self.same(surface, s) for s in blends.faces(one))), default=math.inf)
+
     def reaches(self, seam, spot, near, way):
         """May a seam that is close to a point go past it in this direction?"""
         if seam.off(spot) > near:
@@ -550,9 +604,11 @@ class Skin:
         if self.faced is None:
             self.faced = [(piece, blends.faces(piece)) for piece in self.body.pieces()]
         if id(surface) not in self.owners:
-            self.owners[id(surface)] = [piece for piece, some in self.faced if any(
-                s.kind == surface.kind and s.degree == surface.degree and all(abs(surface.far(p)) <= self.fine for p in s.spots()) for s in some)]
+            self.owners[id(surface)] = [piece for piece, some in self.faced if any(self.same(surface, s) for s in some)]
         return self.owners[id(surface)]
+
+    def same(self, surface, s):
+        return s.kind == surface.kind and s.degree == surface.degree and all(abs(surface.far(p)) <= self.fine for p in s.spots())
 
     def edged(self, a, b, p):
         """Is there an edge at a point where two surfaces meet? None if that is not clear."""

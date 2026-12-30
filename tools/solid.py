@@ -488,7 +488,7 @@ def somewhere(part, share):
 
 
 def highest(piece, way):
-    """How far a piece goes in a direction. If it is turned, at most."""
+    """How far a piece goes in a direction. If it is cut off, at most."""
     if isinstance(piece, Moved):
         return highest(piece.base, piece.motion.back_way(way)) + dot(way, piece.motion.t)
     if isinstance(piece, Whole):
@@ -499,8 +499,11 @@ def highest(piece, way):
         x, y = dot(way, piece.x), dot(way, piece.y)
         start = dot(way, piece.origin) + max(h * dot(way, piece.z) for h in (piece.low, piece.high))
     else:
-        y = dot(way, piece.along)
-        x, start = math.sqrt(max(0.0, 1 - y * y)), dot(way, piece.origin)
+        # Of all the ways out from the axis, the one that goes farthest.
+        y, start, ways = dot(way, piece.along), dot(way, piece.origin), (dot(way, piece.out), dot(way, piece.side))
+        x = max(ways[0] * math.cos(t) + ways[1] * math.sin(t) for t in (piece.low, piece.high))
+        if piece.whole or (math.atan2(ways[1], ways[0]) - piece.low) % TURN <= piece.high - piece.low:
+            x = math.hypot(*ways)
     size, best = math.hypot(x, y), -math.inf
     for part in piece.sketch[0]:
         spots = list(part[1:3]) if part[0] != "circle" else []

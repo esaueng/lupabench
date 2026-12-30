@@ -1339,6 +1339,71 @@ class Shells(unittest.TestCase):
             anywhere = lambda: (draw.uniform(-9, 49), draw.uniform(-9, 39), draw.uniform(-9, 21))
             compare(body, [near() if k % 3 else anywhere() for k in range(500)], there, (pocket, big, small, wall))
 
+    def test_trays_with_round_corners(self):
+        """Ordinary sizes: with the same rounding on the upright edges and the floor, in one step or two, with a corner that is less than twice as large,
+        and with corners that almost come together."""
+        draw = random.Random(1)
+        for wide, deep, high, big, small, wall, at_once in [
+                (400, 260, 70, 10, 10, 3, True), (60, 45, 18, 3, 1.5, 1.5, False), (80, 60, 10, 8, 5, 1.2, False), (40, 40, 32, 10, 10, 4, True)]:
+            sides, floor = dict(type="parallel", direction=UP), dict(type="extreme", direction=DOWN)
+            made = [edges("round", "fillet", big, sides, dict(type="face", direction=DOWN))] if at_once else [
+                edges("corners", "fillet", big, sides), edges("floor", "fillet", small, floor) | dict(needs=["corners"])]
+            body = self.body(step("block", "new", box(0, 0, wide, deep)) | dict(to=high), *made, hollow(wall, UP))
+            for k in range(600):
+                x, y = (draw.choice((0, end)) + draw.uniform(-1.6, 1.6) * big if k % 3 else draw.uniform(0, end) for end in (wide, deep))
+                z = draw.uniform(-0.2, 1.6) * small if k % 3 else draw.uniform(0, high)
+                u, v = abs(x - wide / 2) - wide / 2 + big, abs(y - deep / 2) - deep / 2 + big
+                d = big - math.hypot(max(u, 0), max(v, 0)) - min(max(u, v), 0)
+                d = small - math.hypot(small - d, small - z) if d < small and z < small else min(d, z)
+                if min(abs(d), abs(d - wall), abs(z - high)) > 1e-6:
+                    with self.subTest(size=(wide, deep, high), p=(x, y, z)):
+                        self.assertIs(body.side((x, y, z)), 0 < d < wall and z < high)
+
+    def test_two_cylinders_that_only_touch(self):
+        """An upright one stands on a lying half one that is just as thick. If it goes down a little further, or is a little thicker, they have an edge
+        in common, and then no wall may be in the wrong place."""
+        draw, r = random.Random(1), 10
+        for more, over, wall in [(0, 0, 1), (0, 0, 0.1), (1e-9, 0, 1), (-1e-9, 0, 1), (0, 1e-9, 1), (1e-6, 1e-7, 0.1), (-1e-6, 1e-7, 0.1), (0, 1e-7, 3)]:
+            standing = step("block", "new", ring(0, 0, 2 * (r + more))) | {"from": 10 - over, "to": 40}
+            lying = step("lying", "join", dict(path=[dict(to=[-r, 10]), dict(to=[r, 10], center=[0, 10], turn="left")])) | {"from": -30, "to": 30}
+            lying["sketch"] = lying["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1]))
+            body = Body(steps.design(one(standing, lying, hollow(wall))))
+            if not more and not over:
+                self.assertEqual(body.zones(), [])
+
+            def in_the_hollow(x, y, z, wall):
+                """At an inside edge both walls go on until they meet. So under the upright one the hollow goes down as wide as it is."""
+                lower = math.hypot(x, z - 10) < r - wall and abs(y) < 30 - wall and z < 10 - wall
+                return lower or math.hypot(x, y) < r + more - wall and 10 - wall <= z < 40 - wall and (z >= 10 or math.hypot(x, z - 10) < r - wall)
+
+            for _ in range(300):
+                x = draw.choice((1, -1)) * (r - wall * draw.choice((0.5, 0.999, 1.001, draw.uniform(0, 2))))
+                y, z = draw.uniform(-1, 1) * draw.choice((1e-5, 1e-3, 1, 9)), 10 + draw.uniform(-1, 1) * draw.choice((1e-7, 1e-4, 1e-2, 5))
+                e = 3 * abs(more) + 3 * over + 1e-11
+                sides = {in_the_hollow(x + a * e, y, z + b * e, wall + c * e) for a, b, c in itertools.product((1, -1), repeat=3)}
+                if len(sides) == 1 and math.hypot(x, y) < r - 1e-5 and math.hypot(x, min(z - 10, 0)) < r - 1e-5:
+                    with self.subTest(more=more, over=over, wall=wall, p=(x, y, z)):
+                        self.assertIn(body.side((x, y, z)), (None, sides == {False}))
+
+    def test_two_cylinders_that_cross(self):
+        """At an inside edge both walls go on until they meet. So what is hollow in one of the two alone is hollow, and near the edge it can stay open."""
+        draw = random.Random(1)
+        for r, low, wall in (10, 5, 1), (10.01, 5, 1), (9.99, 5, 1), (10, 9, 0.2), (12, -5, 1), (4, 0, 0.5):
+            standing = step("block", "new", ring(0, 0, 2 * r)) | {"from": low, "to": 40}
+            lying = step("lying", "join", dict(path=[dict(to=[-10, 10]), dict(to=[10, 10], center=[0, 10], turn="left")])) | {"from": -30, "to": 30}
+            lying["sketch"] = lying["sketch"] | dict(frame=dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1]))
+            body, known = Body(steps.design(one(standing, lying, hollow(wall)))), 0
+            for _ in range(500):
+                x, y, z = draw.uniform(-r, r), draw.uniform(-r, r), draw.uniform(low - 1, 14)
+                far = r - math.hypot(x, y), z - low, 40 - z, 10 - math.hypot(x, z - 10), 30 - abs(y), 10 - z
+                deep = max(min(far[:3]), min(far[3:]))
+                if deep > 1e-6 and abs(deep - wall) > 1e-6:
+                    with self.subTest(size=(r, low, wall), p=(x, y, z)):
+                        side = body.side((x, y, z))
+                        self.assertIn(side, (None, deep < wall))
+                        known += side is not None
+            self.assertGreater(known, 0)
+
     def test_a_plane_that_almost_only_touches_a_ring(self):
         """If it cuts off a nanometre, the faces end much earlier than that. So it is not clear what is in the wall, however little it is."""
         def turned(high):
@@ -1569,6 +1634,18 @@ class Unknown(unittest.TestCase):
             body = self.body(tip, shell, edges("round", "fillet", 0.5, dict(type="through", point=[10, 40, 5])))
             gap = 0.5 / math.sin(half) - 0.5
             self.check(body, *(((10, 40 - gap + off, z), off < 0) for off in (-1e-6, 1e-6) for z in (0.7, 1.4, 1.6, 5, 8)))
+
+    def test_what_is_not_decided_does_not_double(self):
+        """Each blend may change what is close to such a place. It is still one place."""
+        block, foot = step("block", "new", box(0, 0, 40, 20)), step("boss", "join", ring(20, 10, 2)) | dict(to=18)
+        made, corners = [block, foot, edges("foot", "fillet", 1, point(21, 10, 10)), hollow(2)], [upright(x, y) for x in (0, 40) for y in (0, 20)]
+        before = len(Body(steps.design(one(*made))).zones())
+        body = Body(steps.design(one(*made, *(edges(f"corner {k}", "fillet", 0.5, corner) for k, corner in enumerate(corners)))))
+        self.assertGreater(before, 0)
+        self.assertLessEqual(len(body.zones()), 5 * before)
+        # At most as far away as all sizes together, and none of it is lost.
+        self.assertIsNone(body.side((20, 10, 7.9)))
+        self.assertIs(body.side((30, 10, 7.9)), False)
 
     def test_a_face_with_edges_that_are_not_decided(self):
         """Two chamfers use up one side and a little more, so what becomes of it is not decided. The top is there all the same, and has a
