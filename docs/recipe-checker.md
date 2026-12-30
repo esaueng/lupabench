@@ -107,6 +107,7 @@ The fillet takes, or fills, all that is farther from this shape than the radius.
 - a chamfer beside a round face that is parallel to its edge, or around an arc that is smaller than the chamfer
 - an edge of which other blends take a part that does not start at a corner where they meet, or all but very little
 - a blend smaller than 10⁻⁹ of the largest coordinate, or any blend after a revolve that leaves a gap this small in a whole turn
+- a blend in a part with a slit or a wall that is thinner than 10⁻¹³ of the largest coordinate. Two faces that are closer than 10⁻¹⁴ of it count as one, because rounding could be the reason
 - all edges, when it is not clear which one a step names.
 
 It names the steps with such places, and decides all other points. The history can still be the same part, because that does not depend on what the steps make.

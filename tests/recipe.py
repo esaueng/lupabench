@@ -1392,7 +1392,7 @@ class Shells(unittest.TestCase):
         block, round_ = step("block", "new", box(0, 0, 100, 60)) | dict(to=26), edges("round", "fillet", 8, dict(type="parallel", direction=UP))
         # On the rounding, and half a millimetre inside it.
         on, deep = 8 - 8 * math.sqrt(0.5), 8 - 7.5 * math.sqrt(0.5)
-        for x, thin in (0, 6e-11), (0, 3e-9), (0, 5e-8), (0, 1e-6), (0, 1e-3), (90000, 5e-8), (90000, 2.7e-6), (90000, 1e-5), (90000, 1e-3):
+        for x, thin in [(0, 1e-12), (0, 6e-12), (0, 6e-11), (0, 3e-9), (0, 5e-8), (0, 1e-6), (0, 1e-3)] + [(90000, thin) for thin in (1e-9, 5.4e-9, 5e-8, 2.7e-6, 1e-5, 1e-3)]:
             slit = step("slit", "cut", box(-1, -1, 12, 12)) | {"from": 13, "to": 13 + thin}
             for opened in (x + on, on, 6), [-2, -2, -1]:
                 with self.subTest(x=x, thin=thin, opened=opened):
@@ -1403,13 +1403,25 @@ class Shells(unittest.TestCase):
 
     def test_a_slit_has_walls(self):
         """However thin it is, there is a wall above and below it. Where that cannot be told, nothing is decided."""
-        for x, thin, sure in (0, 6e-11, False), (0, 3e-9, False), (0, 1e-6, True), (90000, 1e-6, False), (90000, 1e-5, False), (90000, 1e-3, True):
+        near, far = [(1e-12, False), (6e-12, False), (6e-11, False), (3e-9, False), (1e-6, True)], [(1e-9, False), (5.4e-9, False), (1e-6, False), (1e-5, False), (1e-3, True)]
+        for x, thin, sure in [(0, *one) for one in near] + [(90000, *one) for one in far]:
             slit = step("slit", "cut", box(-1, -1, 40, 102)) | {"from": 13, "to": 13 + thin}
             made = one(step("block", "new", box(0, 0, 100, 60)) | dict(to=26), slit, hollow(2))
             body = Body(steps.design(moved(made, x) if x else made))
             for z, inside in (12.5, True), (13.5, True), (7, False), (19, False):
                 with self.subTest(x=x, thin=thin, z=z):
                     self.assertIs(body.side((x + 20, 30, z)), inside if sure else None)
+
+    def test_a_blend_beside_a_slit(self):
+        """A slit ends the edge below it, however thin it is. So the edge above it stays sharp."""
+        block = step("block", "new", box(0, 0, 100, 60)) | dict(to=26)
+        for x, thin, sure in (0, 1e-12, False), (0, 6e-12, False), (0, 2e-9, True), (0, 1e-3, True), (90000, 1e-9, False), (90000, 5.4e-9, False), (90000, 1e-6, True):
+            slit = step("slit", "cut", box(-1, -1, 12, 12)) | {"from": 13, "to": 13 + thin}
+            for kind in "fillet", "chamfer":
+                with self.subTest(x=x, thin=thin, kind=kind):
+                    made = one(block, slit, edges("blend", kind, 8, dict(type="through", point=[x, 0, 6])))
+                    body = Body(steps.design(moved(made, x) if x else made))
+                    self.assertEqual([body.side((x + 1, 1, z)) for z in (6, 20)], [False, True] if sure else [None, None])
 
     def test_a_slit_in_a_housing_that_leans(self):
         """The same where the rounding has edges that are no simple curve."""

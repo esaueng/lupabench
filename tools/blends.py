@@ -7,6 +7,7 @@ cannot be decided. See docs/recipe-checker.md."""
 
 from collections import namedtuple
 import copy
+import itertools
 import math
 
 import solid
@@ -91,10 +92,11 @@ def tangent(profile, p):
 
 class Surface:
     """A plane, a ball, or a profile that is turned about an axis: a line for a cylinder or a cone, and a
-    circle for a ring. It keeps the boxes of all faces that lie on it."""
+    circle for a ring. It keeps the boxes of all faces that lie on it. It is `blurred` if some of them lie on another one that is
+    too close to tell from it."""
 
     def __init__(self, kind, origin, way=None, shape=None, *boxes):
-        self.kind, self.origin, self.way, self.shape, self.boxes = kind, origin, way, shape, list(boxes)
+        self.kind, self.origin, self.way, self.shape, self.boxes, self.blurred = kind, origin, way, shape, list(boxes), False
 
     def far(self, p):
         """How far the point is from the surface, with a sign for its side."""
@@ -122,8 +124,9 @@ class Surface:
         return (out + (h - a[1]) ** 2 + a[0] ** 2 - b**2) ** 2 - 4 * a[0] ** 2 * out
 
     def moved(self, motion):
-        return Surface(self.kind, motion.point(self.origin), self.way and motion.way(self.way), self.shape,
-                       *map(motion.box, self.boxes))
+        out = Surface(self.kind, motion.point(self.origin), self.way and motion.way(self.way), self.shape, *map(motion.box, self.boxes))
+        out.blurred = self.blurred
+        return out
 
     @property
     def degree(self):
@@ -220,11 +223,22 @@ def merged(surfaces, fine):
         kind, degree, spots = new.kind, new.degree, new.spots()
         for old in out:
             if old.kind == kind and old.degree == degree and all(abs(old.far(p)) <= fine for p in spots):
+                old.blurred = old.blurred or new.blurred or apart(old, new, fine)
                 old.boxes += new.boxes
                 break
         else:
             out.append(new)
     return out
+
+
+def apart(a, b, fine):
+    """Are two surfaces that count as one farther from each other than rounding explains, where both have faces? Then there may be a slit between
+    them. Rounding stays well below the limit, half of what a body calls `sure`. So any two that count as one without this are closer than that."""
+    for q in (q for box in b.boxes for q in itertools.product(*zip(*box))):
+        one, two = a.far(q), b.far(q)
+        if min(abs(one - two), abs(one + two)) > fine / 20:
+            return any(solid.meet(solid.grown(x, fine), y) for x in a.boxes for y in b.boxes)
+    return False
 
 
 class Along:
@@ -544,6 +558,8 @@ class Edges:
     def __init__(self, body, within=None):
         self.body, self.fine, self.within = body, 10 * body.sure, within
         self.surfaces = merged([s for piece in body.pieces() for s in faces(piece)], self.fine)
+        # Is there a slit so thin that its two sides count as one? Then all of this is wrong beside it.
+        self.blurred = any(s.blurred for s in self.surfaces)
         # `unclear` is those of `others` that may meet in a line all the same.
         self.known, self.others, self.unclear = [], [], []
         # The pairs that are seen in one view, and the parts of all curves between the places where something may change.
@@ -1027,7 +1043,7 @@ class Blend:
         self.fine = edges.fine
         # At most this far from both faces does a blend change anything.
         anywhere = [Everywhere(edges.surfaces, 3 * self.size)] + grown(body.zones(), 3 * self.size)
-        if min(self.size, *map(slit, body.pieces())) < TINY * self.fine:
+        if edges.blurred or min(self.size, *map(slit, body.pieces())) < TINY * self.fine:
             # The steps with which the edges are felt out would be as large as the blend or the slit.
             self.zones = anywhere
             return

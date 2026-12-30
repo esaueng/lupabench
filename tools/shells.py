@@ -264,7 +264,7 @@ class Skin:
         # How far beside a face to look which side of it is inside.
         self.step = 1000 * self.fine
         # Between two surfaces that are closer to each other than this, such as those of a very thin slit, it cannot look. Then nothing is known.
-        self.thin = self.close(10 * self.step)
+        self.thin = self.edges.blurred or self.close(10 * self.step)
         self.sheets = [Sheet(s) for s in self.edges.surfaces]
         self.sheet = {id(sheet.surface): sheet for sheet in self.sheets}
         # Where more than two faces meet along a line.
