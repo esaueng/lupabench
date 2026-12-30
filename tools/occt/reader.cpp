@@ -30,6 +30,8 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepTools.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <Geom_Surface.hxx>
 #include <IMeshTools_Parameters.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressRange.hxx>
@@ -358,6 +360,34 @@ static void add_patch(const Patch &patch, std::vector<double> &positions,
   }
 }
 
+#ifdef LUPABENCH_KERNEL
+// Whether a face has no triangles, or one whose middle is more than `far` from the face.
+static bool coarse(const TopoDS_Face &face, double far) {
+  TopLoc_Location at, loc;
+  const auto surface = BRep_Tool::Surface(face, at);
+  const auto tri = BRep_Tool::Triangulation(face, loc);
+  if (tri.IsNull() || tri->NbTriangles() == 0)
+    return true;
+  if (!tri->HasUVNodes() || BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane)
+    return false;
+  for (int j = 1; j <= tri->NbTriangles(); ++j) {
+    gp_XYZ middle;
+    gp_XY uv;
+    for (int k = 1; k <= 3; ++k) {
+      middle += tri->Node(tri->Triangle(j).Value(k)).XYZ() / 3;
+      uv += tri->UVNode(tri->Triangle(j).Value(k)).XY() / 3;
+    }
+    if (surface->Value(uv.X(), uv.Y()).Distance(middle) <= far)
+      continue;
+    // At a pole the parameters say little.
+    const GeomAPI_ProjectPointOnSurf nearest(middle, surface);
+    if (nearest.NbPoints() > 0 && nearest.LowerDistance() > far)
+      return true;
+  }
+  return false;
+}
+#endif
+
 // Mesh a solid and add its triangles.
 static void add_mesh(const TopoDS_Shape &solid, double deflection,
                      std::vector<double> &positions,
@@ -376,12 +406,10 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection,
   TopTools_IndexedMapOfShape faces;
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
 #ifdef LUPABENCH_KERNEL
-  // Some surfaces, such as offset ones, need the usual one. That one then
-  // makes the whole mesh. If it only filled the gaps, its triangles would not meet the others.
+  // Some faces, such as offset ones or a cone with a hole across it, need the usual one. That one
+  // then makes the whole mesh. If it only did those, its triangles would not meet the others.
   for (int i = 1; i <= faces.Extent(); ++i) {
-    TopLoc_Location loc;
-    const auto done = BRep_Tool::Triangulation(TopoDS::Face(faces(i)), loc);
-    if (!done.IsNull() && done->NbTriangles() > 0)
+    if (!coarse(TopoDS::Face(faces(i)), 5 * deflection))
       continue;
     BRepTools::Clean(solid);
     BRepMesh_IncrementalMesh again(solid, deflection, false, 0.25, false);
