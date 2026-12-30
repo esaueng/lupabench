@@ -3441,7 +3441,7 @@ class Landmarks(unittest.TestCase):
             asked = steps.design(one(blank, rim, gap, around))
             with self.subTest(kind):
                 found = landmarks.landmarks(Body(asked))
-                with patch.object(landmarks, "MORE", {}):
+                with patch.object(landmarks, "ALONG", {}):
                     self.assertEqual(landmarks.landmarks(Body(asked))["steps"]["rim"]["shown"], 0)
                 self.assertGreaterEqual(found["steps"]["rim"]["shown"], 4)
                 self.assertTrue(landmarks.wrong(found["witnesses"], Body(steps.design(one(blank, gap, around)))))
@@ -3454,6 +3454,27 @@ class Landmarks(unittest.TestCase):
                 with patch.object(landmarks, "ELSEWHERE", None):
                     self.assertGreater(landmarks.landmarks(Body(plain))["steps"]["rim"]["shown"], 0)
 
+    def test_a_ring_that_is_cut_off_again(self):
+        """It stood on the top of a plate. That face is still there, and says nothing about the ring."""
+        plate, turn = extruded("block", "new", ring(0, 0, 40), 0, 6), dict(axis=dict(point=[0, 0], direction=[0, 1]), to=360)
+        collar = step("collar", "join", box(16, 6, 19, 9), needs=["block"]) | turn | dict(type="revolve")
+        collar["sketch"]["frame"] = dict(origin=[0, 0, 0], x=[1, 0, 0], y=[0, 0, 1])
+        gap = extruded("gap", "cut", box(15, -2.5, 25, 2.5), -1, 12, needs=["block"])
+        around = dict(id="gaps", type="circular_pattern", of=["gap"], angle=22.5, count=16, axis=dict(point=[0, 0, 0], direction=[0, 0, 1]))
+        for low, shows in (6, False), (6.5, True):
+            above = extruded("above", "cut", ring(0, 0, 50), low, 12, needs=["block"])
+            seen = landmarks.landmarks(Body(steps.design(one(plate, collar, above, gap, around))))["steps"]["collar"]
+            self.assertEqual((seen["shown"] > 0, seen["undecided"]), (shows, 0), low)
+
+    def test_more_places_come_closer_too(self):
+        """Close to the surface shows what has no room for points at the usual distance, in the second look as well."""
+        blank, rim = extruded("block", "new", ring(0, 0, 40), 0, 6), edges("rim", "chamfer", 1, extreme(0, 0, 1))
+        above = extruded("above", "cut", ring(0, 0, 50), 5.04, 7, needs=["block"])
+        gap = extruded("gap", "cut", box(15, -2.5, 25, 2.5), -1, 7, needs=["block"])
+        around = dict(id="gaps", type="circular_pattern", of=["gap"], angle=22.5, count=16, axis=dict(point=[0, 0, 0], direction=[0, 0, 1]))
+        body = Body(steps.design(one(blank, rim, above, gap, around)))
+        self.assertEqual([landmarks.landmarks(body, closer)["steps"]["rim"]["shown"] for closer in (1, 4)], [0, 12])
+
     def test_no_place_counts_twice(self):
         """The ends of an edge, its corners and the ends of a turn are only looked at once, also when nothing of the step is left."""
         half = step("part", "join", box(12, 6, 14, 9), needs=["block"]) | dict(type="revolve", axis=dict(point=[0, 0], direction=[0, 1]), to=180)
@@ -3464,10 +3485,11 @@ class Landmarks(unittest.TestCase):
             with self.subTest(name):
                 body = Body(steps.design(one(BLOCK, made, cut)))
                 found = landmarks.landmarks(body)["steps"]["part"]
-                usual, more = (len(kinds[body.recipe[1]["type"]](body.recipe[1], body, 1)) for kinds in (landmarks.PLACES, landmarks.MORE))
-                self.assertEqual((found["shown"], found["gone"] + found["small"], found["undecided"]), (0, usual + more, 0))
+                usual = len(landmarks.PLACES[body.recipe[1]["type"]](body.recipe[1], body, 1))
+                self.assertGreater(found["gone"], usual)
                 with patch.object(landmarks, "ELSEWHERE", ()):
-                    self.assertEqual(landmarks.MORE[body.recipe[1]["type"]](body.recipe[1], body, 1), [])
+                    found = landmarks.landmarks(body)["steps"]["part"]
+                self.assertEqual((found["shown"], found["gone"] + found["small"], found["undecided"]), (0, usual, 0))
 
     def test_places_that_are_not_decided(self):
         shell = dict(id="hollow", type="shell", needs=["block"], thickness=1, open=[extreme(0, 0, 1)])
