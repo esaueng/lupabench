@@ -25,7 +25,7 @@ if [ "${3:-}" = "--probes" ]; then
     flag=$(echo "$program" | tr a-z A-Z)
     g++ -O2 -std=c++17 -pthread "-DLUPABENCH_$flag" -DLUPABENCH_STEP -isystem "$prefix/include/opencascade" -I"$prefix/include" \
       "$(dirname "$0")/reader.cpp" -o "$(dirname "$out")/occt-$program" -L"$lib" -Wl,--disable-new-dtags,-rpath,"$lib" \
-      -lTKOffset -lTKFillet -lTKShHealing -lTKSTEP -lTKXSBase -lTKMesh -lTKBool -lTKBO -lTKPrim -lTKTopAlgo -lTKBRep \
+      -lTKOffset -lTKFillet -lTKShHealing -lTKSTEP -lTKXSBase -lTKMesh -lTKBool -lTKBO -lTKPrim -lTKTopAlgo -lTKGeomAlgo -lTKBRep \
       -lTKG3d -lTKG2d -lTKGeomBase -lTKMath -lTKernel
   done
 fi
