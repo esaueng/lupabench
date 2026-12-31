@@ -126,11 +126,12 @@ of the new one. Only when both have the same edges, between the same faces, is t
 - flat walls and cylinders of extrusions, with every hole through them and every boss, pocket or other face beside them
 - the slanted end of an extrusion, or its flat end when the extrusion lies on its side
 - walls of which only one of several faces leans
-- parts that already have a draft on other walls.
+- parts that already have a draft on other walls
+- what is added to a hollow part or cut out of it after the shell, such as a boss on a housing.
 
 **It does not decide** a draft
 
-- after a shell, or of a wall beside a fillet or a chamfer
+- of a wall that was there before a shell, or on the same surface as one, or of a wall beside a fillet or a chamfer
 - of a wall that no extrusion made, such as the side of a loft or a sweep
 - by which a wall or an edge comes or goes, or gets another neighbour
 - of a flat wall that ends on a round one that stays, or the other way round, when they touch without an edge.

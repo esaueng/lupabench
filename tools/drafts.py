@@ -515,11 +515,15 @@ class Draft:
         self.told_apart(out)
 
     def blended(self, body, skin):
-        """A wall beside a round or a chamfer has no meaning, and a hollow has its own walls."""
+        """A wall beside a round or a chamfer has no meaning, and a hollow has its own walls. What is added or cut after the shell can lean as if there
+        was none."""
+        hollows = [k for k, (what, _) in enumerate(self.before) if what == "shell"]
+        for piece in (piece for k in range(max(hollows, default=-1) + 1) for piece in body.pieces(k)):
+            for s in blends.faces(piece):
+                if any(same(s, wall.old, self.fine) and any(solid.meet(solid.grown(b, self.fine), self.reach(wall)) for b in s.boxes) for wall in self.walls):
+                    raise Unsaid("a wall of a part that is hollow")
         plain = [s for what, made in self.before if isinstance(made, list) for piece in made for s in blends.faces(piece)]
         for what, made in self.before:
-            if what == "shell":
-                raise Unsaid("a wall of a part that is hollow")
             if what not in ("fillet", "chamfer", "unequal_chamfer"):
                 continue
             # Its pieces also end at the faces beside it, which are no blend.
