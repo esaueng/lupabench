@@ -617,6 +617,18 @@ class Adapters(unittest.TestCase):
             )
         )
 
+    def test_a_leaning_side_of_a_loft_is_flat(self):
+        """A tapered block has flat sides at every size, whatever surface the kernel gives them. A pin ends there, and the side can move."""
+        cases = []
+        for low, high, tall in (60, 28, 14), (46, 27, 24), (83, 27, 40), (70, 14, 43), (49, 10, 27), (73, 23, 59), (88, 10, 27), (40, 20, 30):
+            block = lofted("new", sketch([0, 0, 0], low, low), sketch([0, 0, tall], high, high))
+            volume, side = tall * (low * low + low * high + high * high) / 3, (low + high) / 4
+            there = at("through", side, 0, tall / 2)
+            pin = sketch([low, 0, tall / 2], 6, None, ([0, 1, 0], [0, 0, -1], [-1, 0, 0]))
+            cases.append((3, [block, upto("join", 0, there, pin)], volume + 9 * math.pi * (low - side)))
+            cases.append((3, [block, edit("move_faces", there, by=[1, 0, 0])], volume + tall * (low + high) / 2))
+        self.check_volumes(cases)
+
     def test_shapes_that_cannot_be(self):
         top, edge, side = at("through", 0, 0, 10), at("through", 0, 7, 10), at("through", 0, 7, 5)
         square = sketch([0, 0, 10], 4, 4)
