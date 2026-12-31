@@ -9,7 +9,7 @@ lib="$prefix/lib/$(gcc -print-multiarch)"
 # -isystem breaks the C++ <cmath> header's #include_next <math.h>.
 g++ -O2 -std=c++17 -pthread -isystem "$prefix/include/opencascade" -I"$prefix/include" \
   "$(dirname "$0")/reader.cpp" -o "$out" -L"$lib" -Wl,--disable-new-dtags,-rpath,"$lib" \
-  -lTKSTEP -lTKXSBase -lTKMesh -lTKBool -lTKBO -lTKPrim -lTKTopAlgo -lTKBRep \
+  -lTKSTEP -lTKXSBase -lTKMesh -lTKBool -lTKBO -lTKPrim -lTKTopAlgo -lTKGeomAlgo -lTKBRep \
   -lTKG3d -lTKG2d -lTKGeomBase -lTKMath -lTKernel
 if [ "${3:-}" = "--test-part" ] || [ "${3:-}" = "--probes" ]; then
   g++ -O2 -std=c++17 -isystem "$prefix/include/opencascade" \
