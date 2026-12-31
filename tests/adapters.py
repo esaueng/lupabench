@@ -419,6 +419,21 @@ class Adapters(unittest.TestCase):
                 self.assertEqual(reply["status"], "ok", reply)
                 self.assertGreater(len(reply["body"]["mesh"]["indices"]), 3000)
 
+    def test_bends_that_cross_have_a_closed_mesh(self):
+        """Both need a finer mesh, and each one another. Where they cross, both have to have the same corners."""
+        for wide, radius, deflection in ((30, 20, 0.1), (30, 20, 0.03), (24, 20, 0.03)):
+            one = swept("new", sketch([0, 0, 0], 2 * radius), arc([0, 0, 0], [wide, 0, wide], [wide, 0, 0], [0, 1, 0]))
+            two = swept("join", sketch([0, 3, 0], 1.6 * radius), arc([0, 3, 0], [1.5 * wide, 3, 1.5 * wide], [1.5 * wide, 3, 0], [0, 1, 0]))
+            for adapter in ADAPTERS:
+                with self.subTest(adapter=adapter.name, wide=wide, deflection=deflection):
+                    reply = replay(adapter, 3, one, two, deflection=deflection)
+                    self.assertEqual(reply["status"], "ok", reply)
+                    mesh, sides = reply["body"]["mesh"], collections.Counter()
+                    corners = [tuple(mesh["positions"][3 * i : 3 * i + 3]) for i in mesh["indices"]]
+                    for three in zip(*[iter(corners)] * 3):
+                        sides.update(zip(three, three[1:] + three[:1]))
+                    self.assertEqual([side for side, n in sides.items() if sides[side[::-1]] != n], [])
+
     def test_many_tight_bends_share_what_is_spent(self):
         """Seven bends that need a very fine mesh each. A request has a time limit, so all of them together get no more than one would."""
         bend = swept("new", sketch([0, 0, 0], 23.8), arc([0, 0, 0], [12, 0, 12], [12, 0, 0], [0, 1, 0]))

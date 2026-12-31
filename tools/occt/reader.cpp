@@ -35,6 +35,7 @@
 #include <IMeshTools_Parameters.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressRange.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
 #include <Standard_Version.hxx>
@@ -417,6 +418,14 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection, double &spare
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
   TopTools_IndexedDataMapOfShapeListOfShape beside;
   TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, beside);
+  // The faces that share an edge with this one, and itself.
+  const auto neighbours = [&](int i) {
+    std::set<int> out{i};
+    for (TopExp_Explorer edge(faces(i), TopAbs_EDGE); edge.More(); edge.Next())
+      for (const TopoDS_Shape &face : beside.FindFromKey(edge.Current()))
+        out.insert(faces.FindIndex(face));
+    return out;
+  };
   // By the number of a face, how it is asked for if not as the first time.
   using Plan = std::map<int, Request>;
   // Makes the triangles of these faces, and of those beside them, again. The others keep theirs. Returns which were made.
@@ -431,9 +440,7 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection, double &spare
     };
     std::set<int> again = changed;
     for (int i : changed)
-      for (TopExp_Explorer edge(faces(i), TopAbs_EDGE); edge.More(); edge.Next())
-        for (const TopoDS_Shape &face : beside.FindFromKey(edge.Current()))
-          again.insert(faces.FindIndex(face));
+      again.merge(neighbours(i));
     if (changed.empty())
       BRepTools::Clean(solid);
     for (int i : again)
@@ -443,13 +450,50 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection, double &spare
       if (changed.empty() || again.count(i))
         finest.push_back({request.share, i});
     std::sort(finest.begin(), finest.end());
-    for (const auto &[share, i] : finest)
-      ask(faces(i), plan.at(i));
+    for (const auto &one : finest) {
+      // With those beside it that come before it. OCCT leaves them as they are, and it meets their edges.
+      const int i = one.second;
+      TopoDS_Compound group;
+      BRep_Builder builder;
+      builder.MakeCompound(group);
+      builder.Add(group, faces(i));
+      for (int k : neighbours(i))
+        if (k != i && plan.count(k) && std::make_pair(plan.at(k).share, k) < one)
+          builder.Add(group, faces(k));
+      ask(group, plan.at(i));
+    }
     ask(solid, first);
     return again;
   };
+  // At how many edges the triangles of the two sides do not meet.
+  const auto gaps = [&] {
+    int count = 0;
+    for (int k = 1; k <= beside.Extent(); ++k) {
+      const auto edge = TopoDS::Edge(beside.FindKey(k));
+      if (BRep_Tool::Degenerated(edge))
+        continue;
+      std::vector<gp_Pnt> one;
+      bool met = true;
+      for (const TopoDS_Shape &side : beside(k)) {
+        TopLoc_Location loc;
+        const auto tri = BRep_Tool::Triangulation(TopoDS::Face(side), loc);
+        const auto line = tri.IsNull() ? Handle(Poly_PolygonOnTriangulation)() : BRep_Tool::PolygonOnTriangulation(edge, tri, loc);
+        met = met && !line.IsNull() && (one.empty() || static_cast<int>(one.size()) == line->NbNodes());
+        for (int j = 1; met && j <= line->NbNodes(); ++j) {
+          const auto at = tri->Node(line->Nodes().Value(j));
+          if (static_cast<int>(one.size()) < j)
+            one.push_back(at);
+          else
+            met = one[j - 1].Distance(at) <= Precision::Confusion();
+        }
+      }
+      count += !met;
+    }
+    return count;
+  };
   Plan plan, best;
-  double least = std::numeric_limits<double>::infinity();
+  // Of the best mesh. One with a gap that another one has not is never better.
+  std::pair<int, double> least;
   bool last = false;
   // For each face that was too far off, how far at best, and how often another request has not helped since.
   std::map<int, std::pair<double, int>> tried;
@@ -475,10 +519,11 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection, double &spare
         off[i] = farthest(TopoDS::Face(faces(i)), deflection);
       far = std::max(far, off[i]);
     }
-    last = far < least || round == 0;
+    const std::pair<int, double> found{gaps(), far};
+    last = round == 0 || found < least;
     if (last) {
       best = plan;
-      least = far;
+      least = found;
     }
     // What to ask for now, the cheapest first.
     std::vector<std::tuple<double, int, Request>> wanted;
