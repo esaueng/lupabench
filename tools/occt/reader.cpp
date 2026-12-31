@@ -35,10 +35,13 @@
 #include <IMeshTools_Parameters.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressRange.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
 #include <Poly_Triangulation.hxx>
+#include <Precision.hxx>
 #include <Standard_Version.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Builder.hxx>
@@ -53,6 +56,7 @@
 #include <condition_variable>
 #include <gp_Trsf.hxx>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -62,6 +66,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <vector>
 
@@ -360,16 +365,18 @@ static void add_patch(const Patch &patch, std::vector<double> &positions,
   }
 }
 
-#ifdef LUPABENCH_KERNEL
-// Whether a face has no triangles, or one whose middle is more than `far` from the face.
-static bool coarse(const TopoDS_Face &face, double far) {
-  TopLoc_Location at, loc;
-  const auto surface = BRep_Tool::Surface(face, at);
+// How far the middle of a triangle is from its face, at most, or 0 if none is farther than `near`.
+// Without triangles it is as far as can be.
+static double farthest(const TopoDS_Face &face, double near) {
+  TopLoc_Location loc;
+  // The triangles and the surface can be stored in two places, so both are compared where they belong.
+  const auto surface = BRep_Tool::Surface(face);
   const auto tri = BRep_Tool::Triangulation(face, loc);
   if (tri.IsNull() || tri->NbTriangles() == 0)
-    return true;
-  if (!tri->HasUVNodes() || BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane)
-    return false;
+    return std::numeric_limits<double>::infinity();
+  if (surface.IsNull() || !tri->HasUVNodes() || BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane)
+    return 0.;
+  double most = 0.;
   for (int j = 1; j <= tri->NbTriangles(); ++j) {
     gp_XYZ middle;
     gp_XY uv;
@@ -377,45 +384,194 @@ static bool coarse(const TopoDS_Face &face, double far) {
       middle += tri->Node(tri->Triangle(j).Value(k)).XYZ() / 3;
       uv += tri->UVNode(tri->Triangle(j).Value(k)).XY() / 3;
     }
-    if (surface->Value(uv.X(), uv.Y()).Distance(middle) <= far)
+    loc.Transformation().Transforms(middle);
+    if (surface->Value(uv.X(), uv.Y()).Distance(middle) <= std::max(near, most))
       continue;
     // At a pole the parameters say little.
     const GeomAPI_ProjectPointOnSurf nearest(middle, surface);
-    if (nearest.NbPoints() > 0 && nearest.LowerDistance() > far)
-      return true;
+    if (nearest.NbPoints() > 0 && nearest.LowerDistance() > near)
+      most = std::max(most, nearest.LowerDistance());
   }
-  return false;
+  return most;
 }
-#endif
 
-// Mesh a solid and add its triangles.
-static void add_mesh(const TopoDS_Shape &solid, double deflection,
+// Mesh a solid and add its triangles. OCCT does not always keep to the deflection that it is
+// asked for. On a ring only a finer request helps, and elsewhere, as on a cone with a hole across
+// it, its usual way of making triangles does. So the mesh is measured, and faces with a triangle
+// that is too far off are made again before all others. A face that is meshed first keeps its
+// triangles, and those beside it then meet them. If nothing helps, the best mesh counts.
+// `spare` is about how many triangles all solids of a request can still get that way. More would take minutes.
+static void add_mesh(const TopoDS_Shape &solid, double deflection, double &spare,
                      std::vector<double> &positions,
                      std::vector<unsigned> &indices) {
+  constexpr int rounds = 8;
+  struct Request {
+    double share; // of the deflection
+    IMeshTools_MeshAlgoType way;
+  };
+  const auto usual = IMeshTools_MeshAlgoType_Watson;
 #ifdef LUPABENCH_KERNEL
-  // OCCT can triangulate in two ways. This one suits the very fine meshes that the judge asks for.
-  IMeshTools_Parameters how;
-  how.Deflection = deflection;
-  how.Angle = 0.25;
-  how.MeshAlgo = IMeshTools_MeshAlgoType_Delabella;
-  BRepMesh_IncrementalMesh mesh(solid, how);
+  // This one suits the very fine meshes that the judge asks for.
+  const Request first{1., IMeshTools_MeshAlgoType_Delabella};
 #else
-  BRepMesh_IncrementalMesh mesh(solid, deflection, false, 0.25, false);
+  const Request first{1., usual};
 #endif
-  made(mesh.IsDone(), "OCCT mesh failed");
   TopTools_IndexedMapOfShape faces;
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
-#ifdef LUPABENCH_KERNEL
-  // Some faces, such as offset ones or a cone with a hole across it, need the usual one. That one
-  // then makes the whole mesh. If it only did those, its triangles would not meet the others.
-  for (int i = 1; i <= faces.Extent(); ++i) {
-    if (!coarse(TopoDS::Face(faces(i)), 5 * deflection))
-      continue;
-    BRepTools::Clean(solid);
-    BRepMesh_IncrementalMesh again(solid, deflection, false, 0.25, false);
-    break;
+  TopTools_IndexedDataMapOfShapeListOfShape beside;
+  TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, beside);
+  // The faces that share an edge with this one, and itself.
+  const auto neighbours = [&](int i) {
+    std::set<int> out{i};
+    for (TopExp_Explorer edge(faces(i), TopAbs_EDGE); edge.More(); edge.Next())
+      for (const TopoDS_Shape &face : beside.FindFromKey(edge.Current()))
+        out.insert(faces.FindIndex(face));
+    return out;
+  };
+  // By the number of a face, how it is asked for if not as the first time.
+  using Plan = std::map<int, Request>;
+  // Makes the triangles of these faces, and of those beside them, again. The others keep theirs. Returns which were made.
+  const auto mesh = [&](const Plan &plan, const std::set<int> &changed) {
+    const auto ask = [&](const TopoDS_Shape &shape, const Request &request) {
+      IMeshTools_Parameters how;
+      how.Angle = 0.25;
+      how.MeshAlgo = request.way;
+      how.Deflection = request.share * deflection;
+      BRepMesh_IncrementalMesh done(shape, how);
+      made(done.IsDone(), "OCCT mesh failed");
+    };
+    std::set<int> again = changed;
+    for (int i : changed)
+      again.merge(neighbours(i));
+    if (changed.empty())
+      BRepTools::Clean(solid);
+    for (int i : again)
+      BRepTools::Clean(faces(i));
+    std::vector<std::pair<double, int>> finest;
+    for (const auto &[i, request] : plan)
+      if (changed.empty() || again.count(i))
+        finest.push_back({request.share, i});
+    std::sort(finest.begin(), finest.end());
+    for (const auto &one : finest) {
+      // With those beside it that come before it. OCCT leaves them as they are, and it meets their edges.
+      const int i = one.second;
+      TopoDS_Compound group;
+      BRep_Builder builder;
+      builder.MakeCompound(group);
+      builder.Add(group, faces(i));
+      for (int k : neighbours(i))
+        if (k != i && plan.count(k) && std::make_pair(plan.at(k).share, k) < one)
+          builder.Add(group, faces(k));
+      ask(group, plan.at(i));
+    }
+    ask(solid, first);
+    return again;
+  };
+  // At how many edges the triangles of the two sides do not meet.
+  const auto gaps = [&] {
+    int count = 0;
+    for (int k = 1; k <= beside.Extent(); ++k) {
+      const auto edge = TopoDS::Edge(beside.FindKey(k));
+      if (BRep_Tool::Degenerated(edge))
+        continue;
+      std::vector<gp_Pnt> one;
+      bool met = true;
+      for (const TopoDS_Shape &side : beside(k)) {
+        TopLoc_Location loc;
+        const auto tri = BRep_Tool::Triangulation(TopoDS::Face(side), loc);
+        const auto line = tri.IsNull() ? Handle(Poly_PolygonOnTriangulation)() : BRep_Tool::PolygonOnTriangulation(edge, tri, loc);
+        met = met && !line.IsNull() && (one.empty() || static_cast<int>(one.size()) == line->NbNodes());
+        for (int j = 1; met && j <= line->NbNodes(); ++j) {
+          const auto at = tri->Node(line->Nodes().Value(j));
+          if (static_cast<int>(one.size()) < j)
+            one.push_back(at);
+          else
+            met = one[j - 1].Distance(at) <= Precision::Confusion();
+        }
+      }
+      count += !met;
+    }
+    return count;
+  };
+  Plan plan, best;
+  // Of the best mesh. One with a gap that another one has not is never better.
+  std::pair<int, double> least;
+  bool last = false;
+  // For each face that was too far off, how far at best, and how often another request has not helped since.
+  std::map<int, std::pair<double, int>> tried;
+  std::set<int> changed;
+  // How far each face is off, and about how many triangles each one of the plan gets.
+  std::map<int, double> off, cost;
+  double used = 0.;
+  for (int round = 0; round < rounds; ++round) {
+    std::set<int> made_now;
+    try {
+      made_now = mesh(plan, changed);
+    } catch (...) {
+      // The first mesh has to be there. A better one need not.
+      if (round == 0)
+        throw;
+      last = false;
+      break;
+    }
+    changed.clear();
+    double far = 0.;
+    for (int i = 1; i <= faces.Extent(); ++i) {
+      if (round == 0 || made_now.count(i))
+        off[i] = farthest(TopoDS::Face(faces(i)), deflection);
+      far = std::max(far, off[i]);
+    }
+    const std::pair<int, double> found{gaps(), far};
+    last = round == 0 || found < least;
+    if (last) {
+      best = plan;
+      least = found;
+    }
+    // What to ask for now, the cheapest first.
+    std::vector<std::tuple<double, int, Request>> wanted;
+    for (const auto &[i, here] : off) {
+      if (here == 0.)
+        continue;
+      const auto face = TopoDS::Face(faces(i));
+      TopLoc_Location loc;
+      const auto tri = BRep_Tool::Triangulation(face, loc);
+      const double triangles = tri.IsNull() ? 0. : tri->NbTriangles();
+      const Request now = plan.count(i) ? plan.at(i) : first;
+      if (now.way != usual && (!std::isfinite(here) || BRepAdaptor_Surface(face).GetType() != GeomAbs_Torus)) {
+        // This has to be, so it does not count.
+        wanted.push_back({here > 5 * deflection ? 0. : triangles, i, {now.share, usual}});
+        continue;
+      }
+      // Where a finer request has not helped three times, another one does not either.
+      auto &[least_here, idle] = tried.try_emplace(i, 2 * here, 0).first->second;
+      idle = here > 0.8 * least_here ? idle + 1 : 0;
+      least_here = std::min(least_here, here);
+      if (!std::isfinite(here) || idle > 2)
+        continue;
+      // OCCT takes no deflection below its own precision.
+      const double step = std::clamp(0.8 * deflection / here, 0.125, idle ? 0.25 : 0.5);
+      const double next = std::max(now.share * step, 1.01 * Precision::Confusion() / deflection);
+      if (next < now.share)
+        wanted.push_back({triangles * now.share / next, i, {next, now.way}});
+    }
+    std::sort(wanted.begin(), wanted.end(), [](const auto &one, const auto &two) {
+      return std::tie(std::get<0>(one), std::get<1>(one)) < std::tie(std::get<0>(two), std::get<1>(two));
+    });
+    for (const auto &[triangles, i, request] : wanted) {
+      const double all = used + triangles - (cost.count(i) ? cost.at(i) : 0.);
+      if (all > spare)
+        continue;
+      used = all;
+      cost[i] = triangles;
+      plan[i] = request;
+      changed.insert(i);
+    }
+    if (changed.empty())
+      break;
   }
-#endif
+  if (!last)
+    mesh(best, {});
+  spare -= used;
   for (int i = 1; i <= faces.Extent(); ++i)
     add_patch(patch(TopoDS::Face(faces(i))), positions, indices);
 }
@@ -486,8 +642,7 @@ static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Cloc
   double area = 0, vol = 0;
   Bnd_Box bbox;
   std::map<std::string, int> kinds;
-  std::vector<double> positions;
-  std::vector<unsigned> indices;
+  std::vector<TopoDS_Solid> to_mesh;
   for (const auto &shape : shapes) {
     int count = 0;
     for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next()) {
@@ -518,13 +673,8 @@ static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Cloc
       nv += vertices.Extent();
       for (int i = 1; i <= faces.Extent(); ++i)
         ++kinds[kind(BRepAdaptor_Surface(TopoDS::Face(faces(i))).GetType())];
-      if (!meshed)
-        continue;
-#ifdef LUPABENCH_PROBES
-      if (add_refined(solid, d, positions, indices))
-        continue;
-#endif
-      add_mesh(solid, d, positions, indices);
+      if (meshed)
+        to_mesh.push_back(solid);
     }
     made(count > 0, "no solids");
     solids += count;
@@ -532,6 +682,18 @@ static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Cloc
   made(solids && !bbox.IsVoid() && !bbox.IsOpen(), "no finite solid box");
   double x0, y0, z0, x1, y1, z1;
   bbox.Get(x0, y0, z0, x1, y1, z1);
+  std::vector<double> positions;
+  std::vector<unsigned> indices;
+  // Triangles for faces whose mesh is too coarse at first. A test point very close to a wall asks for a far
+  // finer mesh than the size of the part does. That one has many triangles anyway, and takes long.
+  double spare = d < 1e-4 * std::hypot(x1 - x0, y1 - y0, z1 - z0) ? 100000. : 250000.;
+  for (const auto &solid : to_mesh) {
+#ifdef LUPABENCH_PROBES
+    if (add_refined(solid, d, positions, indices))
+      continue;
+#endif
+    add_mesh(solid, d, spare, positions, indices);
+  }
   json body = {{"volume", vol},
                {"area", area},
                {"valid", valid},

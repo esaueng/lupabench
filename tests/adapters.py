@@ -6,6 +6,7 @@ the history, says `unsupported` to what it does not know, and says who refused.
 
 import collections
 import copy
+import itertools
 import json
 import math
 from pathlib import Path
@@ -381,7 +382,78 @@ class Adapters(unittest.TestCase):
                     if max(off(*p) for p in one) < 1e-6 and len({p[2] for p in one}) > 1:
                         middles.append([sum(c) / 3 for c in zip(*one)])
                 self.assertGreater(len(middles), 100)
-                self.assertLess(max(off(*p) for p in middles), 5 * deflection)
+                self.assertLess(max(off(*p) for p in middles), 1.5 * deflection)
+
+    def test_triangles_are_close_to_a_ring(self):
+        """A quarter of a bend. A mesh can keep to its deflection along the bend and around it, and be too far off in between."""
+        sizes = (30, 20, 0.1), (30, 20, 0.01), (30, 20, 0.003), (12, 10, 0.03), (12, 10, 0.003), (12, 11.8, 0.01), (12, 11.95, 0.006)
+        # The adapter that plants mistakes splits a coarse mesh instead, and that one is as far off as it was before.
+        for adapter, (wide, radius, deflection) in itertools.product([one for one in ADAPTERS if one.name != "occt-probes"], sizes):
+            with self.subTest(adapter=adapter.name, wide=wide, radius=radius, deflection=deflection):
+                bend = swept("new", sketch([0, 0, 0], 2 * radius), arc([0, 0, 0], [wide, 0, wide], [wide, 0, 0], [0, 1, 0]))
+                reply = replay(adapter, 3, bend, deflection=deflection)
+                self.assertEqual(reply["status"], "ok", reply)
+
+                def off(x, y, z):
+                    return abs(math.hypot(math.hypot(x - wide, z) - wide, y) - radius)
+
+                mesh, middles, sides = reply["body"]["mesh"], [], collections.Counter()
+                corners = [tuple(mesh["positions"][3 * i : 3 * i + 3]) for i in mesh["indices"]]
+                for one in zip(*[iter(corners)] * 3):
+                    sides.update(zip(one, one[1:] + one[:1]))
+                    # The ends are flat, and touch the ring only at their edge.
+                    if max(off(*p) for p in one) < 1e-6 and max(p[2] for p in one) > 1e-6 and min(p[0] for p in one) < wide - 1e-6:
+                        middles.append([sum(c) / 3 for c in zip(*one)])
+                self.assertGreater(len(middles), 100)
+                # The adapter of Open CASCADE measures its mesh. Another one may hand on what its kernel makes, and the judge allows 2.5.
+                limit = 1 if "occt" in adapter.name else 1.5
+                self.assertLess(max(off(*p) for p in middles), limit * deflection)
+                self.assertEqual([side for side, n in sides.items() if sides[side[::-1]] != n], [])
+
+    def test_a_tiny_bend_has_a_mesh(self):
+        """A bend of a thousandth of a millimetre, with a mesh close to the least deflection of a kernel. It cannot be much finer, and has to be there."""
+        bend = swept("new", sketch([0, 0, 0], 0.002), arc([0, 0, 0], [0.0012, 0, 0.0012], [0.0012, 0, 0], [0, 1, 0]))
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter.name):
+                reply = replay(adapter, 3, bend, deflection=2.3e-7)
+                self.assertEqual(reply["status"], "ok", reply)
+                self.assertGreater(len(reply["body"]["mesh"]["indices"]), 3000)
+
+    def test_bends_that_cross_have_a_closed_mesh(self):
+        """Both need a finer mesh, and each one another. Where they cross, both have to have the same corners."""
+        for wide, radius, deflection in ((30, 20, 0.1), (30, 20, 0.03), (24, 20, 0.03)):
+            one = swept("new", sketch([0, 0, 0], 2 * radius), arc([0, 0, 0], [wide, 0, wide], [wide, 0, 0], [0, 1, 0]))
+            two = swept("join", sketch([0, 3, 0], 1.6 * radius), arc([0, 3, 0], [1.5 * wide, 3, 1.5 * wide], [1.5 * wide, 3, 0], [0, 1, 0]))
+            for adapter in ADAPTERS:
+                with self.subTest(adapter=adapter.name, wide=wide, deflection=deflection):
+                    reply = replay(adapter, 3, one, two, deflection=deflection)
+                    self.assertEqual(reply["status"], "ok", reply)
+                    mesh, sides = reply["body"]["mesh"], collections.Counter()
+                    corners = [tuple(mesh["positions"][3 * i : 3 * i + 3]) for i in mesh["indices"]]
+                    for three in zip(*[iter(corners)] * 3):
+                        sides.update(zip(three, three[1:] + three[:1]))
+                    self.assertEqual([side for side, n in sides.items() if sides[side[::-1]] != n], [])
+
+    def test_many_tight_bends_share_what_is_spent(self):
+        """Seven bends that need a very fine mesh each. A request has a time limit, so all of them together get no more than one would."""
+        bend = swept("new", sketch([0, 0, 0], 23.8), arc([0, 0, 0], [12, 0, 12], [12, 0, 0], [0, 1, 0]))
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter.name):
+                reply = replay(adapter, 3, bend, row("body", ([60, 0, 0], 7)), deflection=0.01)
+                self.assertEqual(reply["status"], "ok", reply)
+                self.assertLess(len(reply["body"]["mesh"]["indices"]) / 3, 150000)
+
+    def test_flat_faces_as_splines_take_no_longer(self):
+        """OCCT can store the triangles and the surface of a face in two places. Compared as they are, a flat face is far off, and is made finer and finer."""
+        steps = [precision.prism("new", [0, 0, 0], 0, 10, 210, 40)]
+        steps += [precision.prism("join", [40 * k, 0, 0], 10, 20, 12) for k in range(-2, 3)]
+        query = dict(op="replay", id="s", options=dict(mesh=True, deflection=0.003, form="splines"), history=dict(format="lupabench.history/3", id="s", features=steps))
+        for adapter in [one for one in ADAPTERS if one.name == "occt-probes"]:
+            began = time.monotonic()
+            reply = probes.call(adapter, query)
+            self.assertEqual(reply["status"], "ok", reply)
+            # It takes a third of a second, and took more than twenty.
+            self.assertLess(time.monotonic() - began, 8)
 
     def test_shells_without_room(self):
         # A piece that is no wider than two walls stays solid beside one that is hollow.
