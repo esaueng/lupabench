@@ -138,6 +138,13 @@ class Leaning:
         self.heights = [self.low, self.high] if self.straight else [
             self.low + (self.high - self.low) * k / (HEIGHTS - 1) for k in range(HEIGHTS)]
         self.sound()
+        for k, surface in enumerate(ends):
+            if surface:
+                # The new end has to cut off all of it before it stops by itself.
+                h, (spot, way) = (self.low, self.high)[k], self.walls[len(base.walls) + (k if ends[0] else 0)]
+                outer = [part for part, _ in self.slice(h)[0]]
+                if dot(minus(self.place((0, 0), h), spot), way) + support(outer, dot(self.x, way), dot(self.y, way)) > 0:
+                    raise Unsaid("an end that leans farther than the part goes")
         self.shares = self.certain()
         spots = [at(self.origin, (q[0], self.x), (q[1], self.y), (h, self.z))
                  for h in self.heights for part, _ in self.slice(h)[0] for q in solid.ends(part)]
@@ -515,11 +522,15 @@ class Draft:
         self.told_apart(out)
 
     def blended(self, body, skin):
-        """A wall beside a round or a chamfer has no meaning, and a hollow has its own walls."""
+        """A wall beside a round or a chamfer has no meaning, and a hollow has its own walls. What is added or cut after the shell can lean as if there
+        was none."""
+        hollows = [k for k, (what, _) in enumerate(self.before) if what == "shell"]
+        for piece in (piece for k in range(max(hollows, default=-1) + 1) for piece in body.pieces(k)):
+            for s in blends.faces(piece):
+                if any(same(s, wall.old, self.fine) and any(solid.meet(solid.grown(b, self.fine), self.reach(wall)) for b in s.boxes) for wall in self.walls):
+                    raise Unsaid("a wall of a part that is hollow")
         plain = [s for what, made in self.before if isinstance(made, list) for piece in made for s in blends.faces(piece)]
         for what, made in self.before:
-            if what == "shell":
-                raise Unsaid("a wall of a part that is hollow")
             if what not in ("fillet", "chamfer", "unequal_chamfer"):
                 continue
             # Its pieces also end at the faces beside it, which are no blend.
@@ -572,7 +583,7 @@ class Draft:
         low, high = body.box()
         tops = [dot(minus(q, (piece.motion.point(base.origin) if motion else base.origin)), motion.way(base.z) if motion else base.z)
                 for q in itertools.product(*zip(low, high))]
-        more = 0.01 * (max(tops) - min(tops))
+        more = 0.01 * (max(tops) - min(tops)) + max(map(self.rise, self.walls))
         made = {}
         for key in itertools.product((True, False), repeat=len(split)):
             lean = {k: wall for k, wall in found.items() if wall not in split or key[split.index(wall)]}
@@ -587,6 +598,12 @@ class Draft:
             return Partly(split, out)
         [one] = made.values()
         return solid.Moved(one, motion) if motion else one
+
+    def rise(self, wall):
+        """How far the new surface can come out of the part as it was, straight across the old one."""
+        turn = abs(dot(wall.new.way, wall.old.way)) if wall.old.kind == "plane" else wall.new.shape[2][1]
+        spots = (q for face in wall.named for b in face.boxes for q in itertools.product(*zip(*b)))
+        return max(abs(wall.new.far(q)) for q in spots) / max(turn, 1e-3)
 
     def reach(self, wall):
         """What is far from every face of a wall need not lean."""

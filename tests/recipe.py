@@ -3282,6 +3282,58 @@ class Drafts(Slow):
                 self.assertIs(body.side((-500, 5, 5)), False)
                 self.assertEqual(both(one(self.BLOCK, *made))["open"][-1:], ["lean"])
 
+    def test_walls_that_come_after_a_shell(self):
+        """The hollow stays as it is, so a boss, a post in the hollow or a hole through the wall can lean like any other. A wall that was there before cannot."""
+        x, y, high, wall, slope = 40, 25, 20, 2, math.tan(math.radians(4))
+        housing = extruded("block", "new", box(-x, -y, x, y), 0, high), dict(
+            id="round", type="fillet", needs=["block"], radius=6, edges=[dict(type="parallel", direction=UP)]), dict(
+            id="hollow", type="shell", needs=["block"], thickness=wall, open=[through(0, 0, 0)])
+
+        def hollow(px, py, pz):
+            a, b = abs(px) - x + 6, abs(py) - y + 6
+            deep = 6 - math.hypot(max(a, 0), max(b, 0)) - min(max(a, b), 0)
+            return deep > 0 and 0 < pz < high and not (deep > wall and pz < high - wall)
+
+        boss = extruded("boss", "join", box(-20, -6, -4, 6), 19, 30, needs=["hollow"])
+        sides = [through(-12 + 8 * a, 6 * b, 25) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        on_top = lambda px, py, pz: 19 < pz < 30 and max(abs(px + 12) - 8, abs(py) - 6) < -slope * (pz - 20)
+        self.same("a boss", lambda *p: hollow(*p) or on_top(*p), *housing, boss, drafted("lean", 4, (0, 0, 20), UP, *sides, needs=["boss"]))
+        one_side = lambda px, py, pz: 19 < pz < 30 and -20 < px < -4 - slope * (pz - 30) and abs(py) < 6
+        self.same("one side of it", lambda *p: hollow(*p) or one_side(*p), *housing, boss, drafted("lean", 4, (0, 0, 30), UP, sides[0], needs=["boss"]))
+        # Below the wall it leans, and what goes on above the housing stays.
+        post, hole = extruded("post", "join", ring(10, 0, 10), 5, 26, needs=["hollow"]), extruded("hole", "cut", box(-30, -15, -24, -9), 17, 21, needs=["hollow"])
+        within = lambda px, py, pz: 5 < pz < 26 and math.hypot(px - 10, py) < 5 + slope * (pz - 18) * (pz < 18)
+        opening = lambda px, py, pz: 17 < pz < 21 and max(abs(px + 27), abs(py + 12)) < 3 + slope * (pz - 18)
+        self.same("a post and a hole", lambda *p: (hollow(*p) or within(*p)) and not opening(*p), *housing, post, hole,
+                  drafted("lean", 4, (0, 0, 18), DOWN, through(15, 0, 10), needs=["post"]),
+                  drafted("wider", 4, (0, 0, 18), UP, *(through(-27 + 3 * a, -12 + 3 * b, 19) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))), needs=["hole"]))
+        flush = extruded("flush", "join", box(-10, 15, 10, 25), 19, 30, needs=["hollow"])
+        for name, more, spot in ("the outside", (), (0, 25, 10)), ("in the hollow", (), (0, 23, 10)), ("on the same surface", (flush,), (0, 25, 25)):
+            with self.subTest(name):
+                body = Body(steps.design(one(*housing, *more, drafted("lean", 4, (0, 0, 20), UP, through(*spot), needs=["hollow"]))))
+                self.assertEqual(body.actions[-1][1].why, "a wall of a part that is hollow")
+                self.assertTrue(any(zone.gap(spot) <= 0 for zone in body.zones()))
+
+    def test_a_top_that_rises_above_the_rest(self):
+        """The top of a boss leans, so on one side it is higher than anything was before. Nothing of it may be cut off, with a hollow below or without one."""
+        block = extruded("block", "new", box(-40, -25, 40, 25), 0, 20)
+        under = dict(solid=((), lambda x, y, z: abs(x) < 40 and abs(y) < 25 and 0 < z < 20),
+                     hollow=((dict(id="hollow", type="shell", needs=["block"], thickness=2, open=[through(0, 0, 0)]),),
+                             lambda x, y, z: abs(x) < 40 and abs(y) < 25 and 0 < z < 20 and not (abs(x) < 38 and abs(y) < 23 and z < 18)))
+        round_, square = (extruded("boss", "join", form, 19, 30, needs=["block"]) for form in (ring(0, 0, 10), box(-5, -5, 5, 5)))
+        slot = extruded("slot", "cut", box(-9, -1.5, 9, 1.5), 25, 60, needs=["boss"])
+        for (name, (more, body)), angle in itertools.product(under.items(), (5, 20)):
+            slope = math.tan(math.radians(angle))
+            lean = lambda *faces: drafted("lean", angle, (0, 0, 0), (1, 0, 0), *faces, needs=["boss"])
+            below = lambda x, y, z: 19 < z < 30 - slope * x
+            self.same(f"{name}, round", lambda *p: body(*p) or below(*p) and math.hypot(*p[:2]) < 5, block, *more, round_, lean(through(0, 0, 30)))
+            self.same(f"{name}, two sides too", lambda *p: body(*p) or below(*p) and abs(p[0]) < 5 and abs(p[1]) < 5 - slope * p[0],
+                      block, *more, square, lean(through(0, 0, 30), through(0, 5, 25), through(0, -5, 25)))
+            if angle == 5:
+                # The slot goes far beyond the top, and gets wider towards one side.
+                self.same(f"{name}, with a slot", lambda *p: body(*p) or below(*p) and max(map(abs, p[:2])) < 5 and not (
+                    p[2] > 25 and abs(p[1]) < 1.5 + slope * p[0]), block, *more, square, slot, lean(through(0, 3, 30), through(0, -3, 30), through(0, 1.5, 27), through(0, -1.5, 27)))
+
     def test_what_is_refused(self):
         slanted = lofted("block", "new", sketch(ring(0, 0, 20)), sketch(ring(0, 0, 10), (0, 0, 20)))
         for name, *made in (("parallel", self.BLOCK, drafted("lean", 5, (0, 0, 0), UP, through(10, 10, 10))),
