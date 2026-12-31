@@ -3542,6 +3542,50 @@ class Housings(Slow):
             # Far away it is not clear whether something is left of the foot between two bevels that end exactly where the wall of the hollow does.
             self.same(name, inside, *block, *(steps_[k] for k in order), places=[HOME, AWAY[0]] if corner == 2 and "h" in order else None)
 
+    def test_round_corners_of_walls_that_lean(self):
+        """At an opening the rounding meets the open face in a curve that is no circle, right where the straight edge of the wall ends. If the walls are square to
+        the open face or lean over it, all of that is clear. If one leans away from it, its copy is carried on there, and beside the corner that is left open."""
+        x, y, high = 40, 25, 30
+        ends = dict(low=((0, 0, -1), 0), top=((0, 0, 1), high))
+
+        def housing(name, leans, corner, wall, *opened, dark=None):
+            """How many degrees each wall leans inward. A negative one leans outward."""
+            ways = [(a, b, half, math.radians(lean)) for (a, b, half), lean in zip(((1, 0, x), (0, 1, y), (-1, 0, x), (0, -1, y)), leans)]
+            walls = [((a * math.cos(lean), b * math.cos(lean), math.sin(lean)), half * math.cos(lean)) for a, b, half, lean in ways]
+            # How far out each wall is at half the height, and there the edges between them.
+            out = [half - high / 2 * math.tan(lean) for _, _, half, lean in ways]
+            middles = [(i * out[1 - i], j * out[2 - j], high / 2) for i in (1, -1) for j in (1, -1)]
+            made = [extruded("block", "new", box(-x, -y, x, y), 0, high)]
+            made += [drafted(f"lean-{k}", abs(lean), (0, 0, 0), UP if lean > 0 else DOWN, through(a * half, b * half, high / 2))
+                     for k, ((a, b, half, _), lean) in enumerate(zip(ways, leans)) if lean]
+            made += [dict(id="corners", type="fillet", needs=["block"], radius=corner, edges=[through(*q) for q in middles]),
+                     dict(id="hollow", type="shell", needs=["block"], thickness=wall, open=[through(0, 0, abs(ends[end][1])) for end in opened])]
+
+            def inside(*p):
+                """From how deep it is below the walls, and from how far it is from the axis of the rounding between two of them."""
+                below = [far - solid.dot(n, p) for n, far in walls]
+                deep, flat = min(below), {end: far - solid.dot(n, p) for end, (n, far) in ends.items()}
+                for k in range(4):
+                    c, u, v = solid.dot(walls[k - 1][0], walls[k][0]), corner - below[k - 1], corner - below[k]
+                    if u > c * v and v > c * u:
+                        deep = min(deep, corner - math.sqrt((u * u + v * v - 2 * c * u * v) / (1 - c * c)))
+                return min(deep, *flat.values()) > 0 and not (deep > wall and all(flat[end] > wall for end in ends if end not in opened))
+
+            return self.same(name, inside, *made, dark=dark)
+
+        for name, leans, corner, wall, *opened in (
+                ("a cover", (3, 3, 3, 3), 8, 2, "low"), ("two walls that lean", (0, 4, 0, 4), 9, 2, "low"), ("one wall", (5, 0, 0, 0), 6, 1.5, "low"),
+                ("each by another angle", (1, 2.5, 0.5, 6), 7, 2.2, "low"), ("a bin", (-3, -2, -3, -2), 8, 2, "top"),
+                ("a rounding as large as the wall is thick", (2, 0, 2, 0), 2, 2, "low"), ("a smaller one", (0, -4, 0, -4), 1.2, 2, "top")):
+            self.assertEqual(housing(name, leans, corner, wall, *opened).zones(), [], name)
+
+        def beside(end):
+            """Close to where a rounding comes to an open face."""
+            return lambda px, py, pz: abs(pz - abs(ends[end][1])) < 8 and abs(px) > x - 16 and abs(py) > y - 16
+
+        for name, leans, *opened in ("the other end of a cover", (3, 3, 3, 3), "top"), ("square beside one that leans away", (0, -4, 0, 0), "low"):
+            self.assertNotEqual(housing(name, leans, 8, 2, *opened, dark=beside(*opened)).zones(), [], name)
+
     def test_an_edge_that_is_not_clear(self):
         """The blend goes on from there, or gets there from another one. Nobody knows how far, so none of the rim counts as sharp or as blended."""
         block = extruded("block", "new", box(0, 0, 400, 300), 0, 10), dict(

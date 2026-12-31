@@ -1210,8 +1210,8 @@ class Crease:
 
 
 class End:
-    """The end of such an edge. The same edge can go on smoothly from there. Or three surfaces meet, and then the inside of the
-    corner says which of their copies count. Any other corner is not decided."""
+    """The end of such an edge. The same edge can go on smoothly from there, or nothing has to be said past it. Or three surfaces meet, and then the
+    inside of the corner says which of their copies count. Any other corner is not decided."""
 
     def __init__(self, core, crease, spot):
         self.spot, self.kind, self.sheets, self.edges = spot, "odd", (), []
@@ -1244,6 +1244,8 @@ class End:
                     self.third = third.surface, 1 if dot(normal(third.surface, spot), onward[0]) > 0 else -1, near
                 self.edges = [(one, way) for one in core.creases if one is not crease
                               for q, way in one.seam.outward() if math.dist(q, spot) <= near]
+        if self.kind == "odd" and core.square(crease, spot, self.reach):
+            self.kind = "smooth"
 
     def holds(self, spot):
         """Is this place of the edge on the side of the third surface from which it comes to the corner? If not, the edge has
@@ -1342,6 +1344,28 @@ class Core:
         self.edges = solid.Tree([crease.box for crease in self.creases]) if self.creases else None
         self.feet = []
         self.feet = [tube for seam in skin.seams if abs(seam.angle - math.pi) <= 1e-6 for tube in self.solid_foot(seam)]
+
+    def square(self, crease, spot, reach):
+        """Is a kept face square to the open one here, where the edge between them ends, or does it lean over it? And do the faces along every curve that
+        starts here? Then the way straight from the wall to its face never goes past the open one, so no copy is carried on and this end has nothing to say.
+        So it is where a rounded corner between leaning walls comes to an opening."""
+        def over(sheets, sides, p):
+            ways = (tuple(side * c for c in normal(sheet.surface, p)) for sheet, side in zip(sheets, sides))
+            return self.size * dot(*ways) <= self.skin.fine
+
+        rays = crease.seam.rays
+        if crease.lost or crease.inward or not over([ray.sheet for ray in rays], [ray.side for ray in rays], spot):
+            return False
+        for one in self.skin.shown:
+            both = one.a, one.b
+            if one.near(spot)[1] > 0 or not any((id(s), side) in self.open for s in both for side in s.sides):
+                continue
+            for q in one.spots:
+                if math.dist(q, spot) <= reach:
+                    inside = [key for key, value in (self.skin.table(both, q) or {}).items() if value]
+                    if len(inside) != 1 or not over(both, inside[0], q):
+                        return False
+        return True
 
     def solid_foot(self, seam):
         """What is not specified: around the rounded foot of a rib or a boss that has no hollow."""

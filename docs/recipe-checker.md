@@ -166,6 +166,7 @@ fewer when they already show that another face is farther. If this leaves open w
 - a part with a curved side of a loft: there nothing about the shell is decided
 - a slit or a wall that is thinner than a billionth of the size of the part or its distance from the origin, such as 0.0001 mm at 100,000 mm: there nothing about the shell is decided either
 - the end of a wall under an open face, where the edge between that face and a kept one is not decided
+- a rounded corner right at an open face, if a wall beside it leans away from that face, so that its copy is carried on there. So it is at the narrow end of a housing. At the wide end all of it is decided
 - a place that an earlier blend does not decide.
 
 Near a corner that is not decided, it also leaves open every point closer than the thickness to the surface of a kept face, whether that face goes on there or not. An edge that is not decided still
