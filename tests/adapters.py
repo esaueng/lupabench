@@ -443,6 +443,18 @@ class Adapters(unittest.TestCase):
                 self.assertEqual(reply["status"], "ok", reply)
                 self.assertLess(len(reply["body"]["mesh"]["indices"]) / 3, 350000)
 
+    def test_flat_faces_as_splines_take_no_longer(self):
+        """OCCT can store the triangles and the surface of a face in two places. Compared as they are, a flat face is far off, and is made finer and finer."""
+        steps = [precision.prism("new", [0, 0, 0], 0, 10, 210, 40)]
+        steps += [precision.prism("join", [40 * k, 0, 0], 10, 20, 12) for k in range(-2, 3)]
+        query = dict(op="replay", id="s", options=dict(mesh=True, deflection=0.003, form="splines"), history=dict(format="lupabench.history/3", id="s", features=steps))
+        for adapter in [one for one in ADAPTERS if one.name == "occt-probes"]:
+            began = time.monotonic()
+            reply = probes.call(adapter, query)
+            self.assertEqual(reply["status"], "ok", reply)
+            # It takes a third of a second, and took more than twenty.
+            self.assertLess(time.monotonic() - began, 8)
+
     def test_shells_without_room(self):
         # A piece that is no wider than two walls stays solid beside one that is hollow.
         bar = precision.prism("join", [40, 0, 0], 0, 10, 2, 14)

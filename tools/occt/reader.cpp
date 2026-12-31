@@ -368,8 +368,9 @@ static void add_patch(const Patch &patch, std::vector<double> &positions,
 // How far the middle of a triangle is from its face, at most, or 0 if none is farther than `near`.
 // Without triangles it is as far as can be.
 static double farthest(const TopoDS_Face &face, double near) {
-  TopLoc_Location at, loc;
-  const auto surface = BRep_Tool::Surface(face, at);
+  TopLoc_Location loc;
+  // The triangles and the surface can be stored in two places, so both are compared where they belong.
+  const auto surface = BRep_Tool::Surface(face);
   const auto tri = BRep_Tool::Triangulation(face, loc);
   if (tri.IsNull() || tri->NbTriangles() == 0)
     return std::numeric_limits<double>::infinity();
@@ -383,6 +384,7 @@ static double farthest(const TopoDS_Face &face, double near) {
       middle += tri->Node(tri->Triangle(j).Value(k)).XYZ() / 3;
       uv += tri->UVNode(tri->Triangle(j).Value(k)).XY() / 3;
     }
+    loc.Transformation().Transforms(middle);
     if (surface->Value(uv.X(), uv.Y()).Distance(middle) <= std::max(near, most))
       continue;
     // At a pole the parameters say little.
