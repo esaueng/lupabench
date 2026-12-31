@@ -215,6 +215,25 @@ def mistakes(doc, k, chains=(), instead=None):
     return [(what, made) for what, made in here if made["features"] != parts[k]["features"]]
 
 
+def less(doc, k, chains=()):
+    """Part k without a step and also without all that needs it, by the name of the mistake that leaves out the step alone. Only where there is more to leave
+    out."""
+    name = names(doc, chains)[k]
+    doc = design.edited(doc, name) if name else doc
+    history, found = design.history(doc), {}
+    for first in history["features"][1:]:
+        rest, gone = without(history, first["name"]), {first["name"]}
+        fewer = rest
+        for step in doc["steps"]:
+            # A pattern needs all that it copies, so it goes with the first of them.
+            if gone & {*design.needed(step)}:
+                gone.add(step["id"])
+                fewer = without(fewer, step["id"])
+        if fewer != rest:
+            found[f"without step {first['name']}"] = fewer
+    return found
+
+
 # The recipe checker.
 
 
@@ -488,26 +507,40 @@ def judge(options, folder, docs, kernels, own, answers, trials, support):
                                      "shown without a kernel that they ask for the same, --same-forms says so")
                 if len({own[kernel] for kernel in others}) > 1:
                     raise ValueError(f"{name}: no kernel makes this part by faces, and two make another. Somebody has to look whether its two forms ask for the same part")
-    plans, left, said = folder / "plans", [], {}
+    plans, left, said, fewer = folder / "plans", [], {}, {}
     plans.mkdir()
     for path, k, history, _ in asked:
         answer, (doc, chains) = answers[path]["parts"][history["id"]], docs[path]
+        rest = less(doc, k, chains)
         for i, (what, made) in enumerate(mistakes(doc, k, chains, support[history["id"]]["instead"])):
             name = f"{history['id']}--{i}"
             said[name] = what, what in support[history["id"]]["impossible"]
             (plans / f"{name}.json").write_bytes(encode(made))
             left.append((name, case(history | dict(id=name), answer)))
-    # One kernel makes them all. What it cannot make goes to the next one, unless it is impossible.
-    for k, adapter in enumerate(kernels.values()):
-        stand_in = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "answer", str(plans.resolve()), adapter])
-        rows = judged(options, folder, f"mistakes-{k}", "precision", left, stand_in)
-        print(f"{len(rows)} mistakes in a kernel: {dict(Counter(row.get('grade') or row['verdict'] for row in rows.values()))}")
-        if passed := [f"{name} ({said[name][0]})" for name, row in rows.items() if row.get("grade") in ("right", "close")]:
-            raise ValueError("mistakes that the judge takes for the part: " + ", ".join(passed[:20]))
-        left = [(name, data) for name, data in left if rows[name].get("grade") != "wrong" and not said[name][1]]
-        if not left:
-            return
-    raise ValueError("mistakes that no kernel makes, so the judge has not seen them: " + ", ".join(f"{name} ({said[name][0]})" for name, _ in left[:20]))
+            if what in rest:
+                fewer[name] = rest[what]
+
+    def unseen(left, stage, called):
+        """Which of them the judge has not called wrong. One kernel makes them all. What it cannot make goes to the next one, unless it is impossible."""
+        for k, adapter in enumerate(kernels.values()):
+            if not left:
+                break
+            stand_in = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "answer", str(plans.resolve()), adapter])
+            rows = judged(options, folder, f"{stage}-{k}", "precision", left, stand_in)
+            print(f"{len(rows)} {called} in a kernel: {dict(Counter(row.get('grade') or row['verdict'] for row in rows.values()))}")
+            if passed := [f"{name} ({said[name][0]})" for name, row in rows.items() if row.get("grade") in ("right", "close")]:
+                raise ValueError("mistakes that the judge takes for the part: " + ", ".join(passed[:20]))
+            left = [(name, data) for name, data in left if rows[name].get("grade") != "wrong" and not said[name][1]]
+        return left
+
+    left = unseen(left, "mistakes", "mistakes")
+    # Without a step, a later one that needs it can name another edge, or none, and then no kernel makes the part. So that one is left out as well.
+    again = [(name, data) for name, data in left if name in fewer]
+    for name, _ in again:
+        (plans / f"{name}.json").write_bytes(encode(fewer[name]))
+    seen = {name for name, _ in again} - {name for name, _ in unseen(again, "smaller", "mistakes without all that needs the step")}
+    if left := [name for name, _ in left if name not in seen]:
+        raise ValueError("mistakes that no kernel makes, so the judge has not seen them: " + ", ".join(f"{name} ({said[name][0]})" for name in left[:20]))
 
 
 def answer(plans, adapter):
