@@ -3314,6 +3314,26 @@ class Drafts(Slow):
                 self.assertEqual(body.actions[-1][1].why, "a wall of a part that is hollow")
                 self.assertTrue(any(zone.gap(spot) <= 0 for zone in body.zones()))
 
+    def test_a_top_that_rises_above_the_rest(self):
+        """The top of a boss leans, so on one side it is higher than anything was before. Nothing of it may be cut off, with a hollow below or without one."""
+        block = extruded("block", "new", box(-40, -25, 40, 25), 0, 20)
+        under = dict(solid=((), lambda x, y, z: abs(x) < 40 and abs(y) < 25 and 0 < z < 20),
+                     hollow=((dict(id="hollow", type="shell", needs=["block"], thickness=2, open=[through(0, 0, 0)]),),
+                             lambda x, y, z: abs(x) < 40 and abs(y) < 25 and 0 < z < 20 and not (abs(x) < 38 and abs(y) < 23 and z < 18)))
+        round_, square = (extruded("boss", "join", form, 19, 30, needs=["block"]) for form in (ring(0, 0, 10), box(-5, -5, 5, 5)))
+        slot = extruded("slot", "cut", box(-9, -1.5, 9, 1.5), 25, 60, needs=["boss"])
+        for (name, (more, body)), angle in itertools.product(under.items(), (5, 20)):
+            slope = math.tan(math.radians(angle))
+            lean = lambda *faces: drafted("lean", angle, (0, 0, 0), (1, 0, 0), *faces, needs=["boss"])
+            below = lambda x, y, z: 19 < z < 30 - slope * x
+            self.same(f"{name}, round", lambda *p: body(*p) or below(*p) and math.hypot(*p[:2]) < 5, block, *more, round_, lean(through(0, 0, 30)))
+            self.same(f"{name}, two sides too", lambda *p: body(*p) or below(*p) and abs(p[0]) < 5 and abs(p[1]) < 5 - slope * p[0],
+                      block, *more, square, lean(through(0, 0, 30), through(0, 5, 25), through(0, -5, 25)))
+            if angle == 5:
+                # The slot goes far beyond the top, and gets wider towards one side.
+                self.same(f"{name}, with a slot", lambda *p: body(*p) or below(*p) and max(map(abs, p[:2])) < 5 and not (
+                    p[2] > 25 and abs(p[1]) < 1.5 + slope * p[0]), block, *more, square, slot, lean(through(0, 3, 30), through(0, -3, 30), through(0, 1.5, 27), through(0, -1.5, 27)))
+
     def test_what_is_refused(self):
         slanted = lofted("block", "new", sketch(ring(0, 0, 20)), sketch(ring(0, 0, 10), (0, 0, 20)))
         for name, *made in (("parallel", self.BLOCK, drafted("lean", 5, (0, 0, 0), UP, through(10, 10, 10))),
