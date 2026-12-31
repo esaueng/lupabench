@@ -441,7 +441,7 @@ class Adapters(unittest.TestCase):
             with self.subTest(adapter=adapter.name):
                 reply = replay(adapter, 3, bend, row("body", ([60, 0, 0], 7)), deflection=0.01)
                 self.assertEqual(reply["status"], "ok", reply)
-                self.assertLess(len(reply["body"]["mesh"]["indices"]) / 3, 350000)
+                self.assertLess(len(reply["body"]["mesh"]["indices"]) / 3, 150000)
 
     def test_flat_faces_as_splines_take_no_longer(self):
         """OCCT can store the triangles and the surface of a face in two places. Compared as they are, a flat face is far off, and is made finer and finer."""

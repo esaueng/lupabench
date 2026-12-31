@@ -636,7 +636,7 @@ static double since(Clock::time_point start) {
 static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Clock::time_point start) {
   const double d = q.at("options").at("deflection");
   // Triangles for faces whose mesh is too coarse at first.
-  double spare = 250000.;
+  double spare = 100000.;
   require(std::isfinite(d) && d > 0, "invalid deflection");
   const bool meshed = q.at("options").at("mesh");
   int solids = 0, nf = 0, ne = 0, nv = 0;
