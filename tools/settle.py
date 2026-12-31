@@ -222,14 +222,13 @@ def less(doc, k, chains=()):
     doc = design.edited(doc, name) if name else doc
     history, found = design.history(doc), {}
     for first in history["features"][1:]:
-        rest, gone = without(history, first["name"]), [first["name"]]
+        rest, gone = without(history, first["name"]), {first["name"]}
         fewer = rest
         for step in doc["steps"]:
-            if step["id"] not in gone and {*step.get("needs", ())} & {*gone}:
-                gone.append(step["id"])
+            # A pattern needs all that it copies, so it goes with the first of them.
+            if gone & {*design.needed(step)}:
+                gone.add(step["id"])
                 fewer = without(fewer, step["id"])
-            elif type(of := step.get("of")) is list and {*of} <= {*gone}:
-                gone.append(step["id"])
         if fewer != rest:
             found[f"without step {first['name']}"] = fewer
     return found

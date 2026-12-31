@@ -574,19 +574,32 @@ class Points(unittest.TestCase):
         self.assertEqual({*self.smaller}, {"post--0"})
 
     def test_what_hangs_on_a_step(self):
-        """Nothing is left that needs what is gone, also of an edited part."""
+        """Nothing is left that needs what is gone, also of an edited part, and no mistake is without such a part if something hangs on its step."""
         for name, doc in DOCS.items():
             for k in 0, len(doc["edits"]):
                 now = design.edited(doc, doc["edits"][-1]["id"]) if k else doc
-                history, needs = design.history(now), {step["id"]: {*step.get("needs", ())} for step in now["steps"]}
-                for what, made in settle.less(doc, k).items():
-                    with self.subTest(name, k=k, what=what):
-                        here, first = {f["name"] for f in made["features"]}, what.removeprefix("without step ")
-                        self.assertNotIn(first, here)
-                        self.assertLess(here, {f["name"] for f in settle.without(history, first)["features"]})
-                        self.assertTrue(all(needs[one] <= here for one in here))
-                        for one in made["features"]:
-                            self.assertLessEqual({*one.get("of", {}).get("names", ())}, here)
+                history, needs = design.history(now), {step["id"]: {*design.needed(step)} for step in now["steps"]}
+                fewer = settle.less(doc, k)
+                for first in history["features"][1:]:
+                    with self.subTest(name, k=k, step=first["name"]):
+                        alone = {f["name"] for f in settle.without(history, first["name"])["features"]}
+                        made = fewer.get(f"without step {first['name']}")
+                        self.assertEqual(made is not None, any(not needs[one] <= alone for one in alone))
+                        if made:
+                            here = {f["name"] for f in made["features"]}
+                            self.assertLess(here, alone)
+                            self.assertTrue(all(needs[one] <= here for one in here))
+
+    def test_a_pattern_that_loses_one_of_its_steps(self):
+        """It copies two pegs, and a hole is in the copy of the first one. Without that peg the pattern goes, and the hole too. The second peg stays."""
+        doc = peg_post()
+        post, peg, hole = doc["steps"]
+        beside = lambda step, x: step | dict(sketch=step["sketch"] | dict(frame=step["sketch"]["frame"] | dict(origin=[x, 6, 0])))
+        pair = dict(id="pair", type="linear_pattern", of=["peg", "other"], along=[dict(step=[10, 0, 0], count=2)])
+        doc = doc | dict(dimensions=doc["dimensions"] | dict(wide=dict(value=40, min=35, max=45)),
+                         steps=[post, peg, beside(peg, 24) | dict(id="other"), pair, beside(hole, 14) | dict(needs=["pair"])])
+        self.assertEqual({what: [f["name"] for f in made["features"]] for what, made in settle.less(doc, 0).items()},
+                         {"without step peg": ["post", "other"], "without step other": ["post", "peg"], "without step pair": ["post", "peg", "other"]})
 
     def test_mistakes_change_the_part(self):
         for name, doc in DOCS.items():
