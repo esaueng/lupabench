@@ -3588,19 +3588,36 @@ class Housings(Slow):
         for name, leans, opened, corners in ("the other end of a cover", (3, 3, 3, 3), "top", (0, 1, 2, 3)), ("square beside one that leans away", (0, -4, 0, 0), "low", (1, 2)):
             z, made = ends[opened][1], (leans, 8, 2, opened)
             self.same(name, rule(*made), *housing(*made), dark=lambda px, py, pz: abs(pz - z) < 8 and abs(px) > x - 16 and abs(py) > y - 16)
-            # Each end of an edge beside such a corner has to be named as open, however thin the wall is.
-            walls = planes(leans)
-            spots = []
-            for k in corners:
-                for (n, a), (m, b) in itertools.permutations((walls[k - 1], walls[k])):
-                    b -= 8 * (1 - solid.dot(n, m))
-                    # Where the wall that looks along x is, and the one along y, at this height.
-                    along = [(far - way[2] * z) * way[i] / (way[0] ** 2 + way[1] ** 2) for i in (0, 1) for way, far in ((n, a), (m, b))]
-                    spots.append((along[0] + along[1], along[2] + along[3], z))
-            for wall in 2, 0.02, 0.0002:
-                zones = Body(steps.design(one(*housing(leans, 8, wall, opened)))).zones()
-                for spot in spots:
-                    self.assertLessEqual(min((zone.gap(spot) for zone in zones), default=1), 0, (name, wall, spot))
+            # Each end of an edge beside such a corner has to be named as open, however thin the wall is and however little it leans.
+            for wall, share in (2, 1), (0.02, 1), (0.0002, 1), (0.0002, 1 / 250):
+                small = [share * lean for lean in leans]
+                walls, zones = planes(small), Body(steps.design(one(*housing(small, 8, wall, opened)))).zones()
+                for k in corners:
+                    for (n, a), (m, b) in itertools.permutations((walls[k - 1], walls[k])):
+                        b -= 8 * (1 - solid.dot(n, m))
+                        # Where the wall that looks along x is, and the one along y, at this height.
+                        along = [(far - way[2] * z) * way[i] / (way[0] ** 2 + way[1] ** 2) for i in (0, 1) for way, far in ((n, a), (m, b))]
+                        spot = along[0] + along[1], along[2] + along[3], z
+                        self.assertLessEqual(min((zone.gap(spot) for zone in zones), default=1), 0, (name, wall, share, spot))
+
+    def test_a_plane_of_which_only_one_face_is_open(self):
+        """A slanted pin stands on the other one, beyond a groove. There the wall also goes around the foot of the pin."""
+        lean = math.radians(20)
+        way = math.sin(lean), 0, math.cos(lean)
+        body = Body(steps.design(one(
+            extruded("block", "new", box(-40, -20, 40, 20), 0, 20), extruded("groove", "cut", box(-2, -21, 2, 21), 14, 21, needs=["block"]),
+            extruded("pin", "join", ring(0, 0, 16), -8, 15, (-20, 0, 20), (way[2], 0, -way[0]), (0, 1, 0), needs=["block"]),
+            dict(id="hollow", type="shell", needs=["block"], thickness=2, open=[through(20, 0, 20)]))))
+        draw, seen = random.Random(1), Counter()
+        for _ in range(3000):
+            turn, far = draw.uniform(0, 2 * math.pi), 8 + draw.uniform(-3.5, 3.5)
+            p = far * math.cos(turn) / way[2] - 20, far * math.sin(turn), 20 - draw.uniform(-1, 4)
+            off = p[0] + 20, p[1], p[2] - 20
+            r = math.dist(off, [solid.dot(off, way) * c for c in way])
+            side = body.side(p)
+            self.assertIn(side, (None, (p[2] < 20 or r < 8) and not (p[2] < 18 or r < 6)), p)
+            seen[side] += 1
+        self.assertGreater(min(seen[True], seen[False]), 100)
 
     def test_an_edge_that_is_not_clear(self):
         """The blend goes on from there, or gets there from another one. Nobody knows how far, so none of the rim counts as sharp or as blended."""
