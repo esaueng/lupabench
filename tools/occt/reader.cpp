@@ -635,8 +635,6 @@ static double since(Clock::time_point start) {
 
 static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Clock::time_point start) {
   const double d = q.at("options").at("deflection");
-  // Triangles for faces whose mesh is too coarse at first.
-  double spare = 100000.;
   require(std::isfinite(d) && d > 0, "invalid deflection");
   const bool meshed = q.at("options").at("mesh");
   int solids = 0, nf = 0, ne = 0, nv = 0;
@@ -644,8 +642,7 @@ static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Cloc
   double area = 0, vol = 0;
   Bnd_Box bbox;
   std::map<std::string, int> kinds;
-  std::vector<double> positions;
-  std::vector<unsigned> indices;
+  std::vector<TopoDS_Solid> to_mesh;
   for (const auto &shape : shapes) {
     int count = 0;
     for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next()) {
@@ -676,13 +673,8 @@ static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Cloc
       nv += vertices.Extent();
       for (int i = 1; i <= faces.Extent(); ++i)
         ++kinds[kind(BRepAdaptor_Surface(TopoDS::Face(faces(i))).GetType())];
-      if (!meshed)
-        continue;
-#ifdef LUPABENCH_PROBES
-      if (add_refined(solid, d, positions, indices))
-        continue;
-#endif
-      add_mesh(solid, d, spare, positions, indices);
+      if (meshed)
+        to_mesh.push_back(solid);
     }
     made(count > 0, "no solids");
     solids += count;
@@ -690,6 +682,18 @@ static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Cloc
   made(solids && !bbox.IsVoid() && !bbox.IsOpen(), "no finite solid box");
   double x0, y0, z0, x1, y1, z1;
   bbox.Get(x0, y0, z0, x1, y1, z1);
+  std::vector<double> positions;
+  std::vector<unsigned> indices;
+  // Triangles for faces whose mesh is too coarse at first. A test point very close to a wall asks for a far
+  // finer mesh than the size of the part does. That one has many triangles anyway, and takes long.
+  double spare = d < 1e-4 * std::hypot(x1 - x0, y1 - y0, z1 - z0) ? 100000. : 250000.;
+  for (const auto &solid : to_mesh) {
+#ifdef LUPABENCH_PROBES
+    if (add_refined(solid, d, positions, indices))
+      continue;
+#endif
+    add_mesh(solid, d, spare, positions, indices);
+  }
   json body = {{"volume", vol},
                {"area", area},
                {"valid", valid},

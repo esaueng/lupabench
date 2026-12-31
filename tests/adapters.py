@@ -386,7 +386,7 @@ class Adapters(unittest.TestCase):
 
     def test_triangles_are_close_to_a_ring(self):
         """A quarter of a bend. A mesh can keep to its deflection along the bend and around it, and be too far off in between."""
-        sizes = (30, 20, 0.1), (30, 20, 0.01), (30, 20, 0.003), (12, 10, 0.03), (12, 10, 0.003), (12, 11.8, 0.01)
+        sizes = (30, 20, 0.1), (30, 20, 0.01), (30, 20, 0.003), (12, 10, 0.03), (12, 10, 0.003), (12, 11.8, 0.01), (12, 11.95, 0.006)
         # The adapter that plants mistakes splits a coarse mesh instead, and that one is as far off as it was before.
         for adapter, (wide, radius, deflection) in itertools.product([one for one in ADAPTERS if one.name != "occt-probes"], sizes):
             with self.subTest(adapter=adapter.name, wide=wide, radius=radius, deflection=deflection):
