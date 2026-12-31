@@ -3542,6 +3542,83 @@ class Housings(Slow):
             # Far away it is not clear whether something is left of the foot between two bevels that end exactly where the wall of the hollow does.
             self.same(name, inside, *block, *(steps_[k] for k in order), places=[HOME, AWAY[0]] if corner == 2 and "h" in order else None)
 
+    def test_round_corners_of_walls_that_lean(self):
+        """At an opening the rounding meets the open face in a curve that is no circle, right where the straight edge of the wall ends. If the walls are square to
+        the open face or lean over it, all of that is clear. If one leans away from it, its copy is carried on there, and beside the corner that is left open."""
+        x, y, high = 40, 25, 30
+        ends, sides = dict(low=((0, 0, -1), 0), top=((0, 0, 1), high)), ((1, 0, x), (0, 1, y), (-1, 0, x), (0, -1, y))
+
+        def housing(leans, corner, wall, opened):
+            """How many degrees each wall leans inward. A negative one leans outward."""
+            slopes = [math.tan(math.radians(lean)) for lean in leans]
+            # How far out the walls are at half the height, and there the edges between them.
+            out = [half - high / 2 * slope for (_, _, half), slope in zip(sides, slopes)]
+            middles = [(i * out[1 - i], j * out[2 - j], high / 2) for i in (1, -1) for j in (1, -1)]
+            made = [extruded("block", "new", box(-x, -y, x, y), 0, high)]
+            made += [drafted(f"lean-{k}", abs(lean), (0, 0, 0), UP if lean > 0 else DOWN, through(a * half, b * half, high / 2))
+                     for k, ((a, b, half), lean) in enumerate(zip(sides, leans)) if lean]
+            return [*made, dict(id="corners", type="fillet", needs=["block"], radius=corner, edges=[through(*q) for q in middles]),
+                    dict(id="hollow", type="shell", needs=["block"], thickness=wall, open=[through(0, 0, ends[opened][1])])]
+
+        def planes(leans):
+            turns = [(a, b, half, math.radians(lean)) for (a, b, half), lean in zip(sides, leans)]
+            return [((a * math.cos(lean), b * math.cos(lean), math.sin(lean)), half * math.cos(lean)) for a, b, half, lean in turns]
+
+        def rule(leans, corner, wall, opened):
+            """From how deep a point is below the walls, and from how far it is from the axis of the rounding between two of them."""
+            walls, [closed] = planes(leans), [end for end in ends if end != opened]
+
+            def inside(*p):
+                below = [far - solid.dot(n, p) for n, far in walls]
+                deep, flat = min(below), {end: far - solid.dot(n, p) for end, (n, far) in ends.items()}
+                for k in range(4):
+                    c, u, v = solid.dot(walls[k - 1][0], walls[k][0]), corner - below[k - 1], corner - below[k]
+                    if u > c * v and v > c * u:
+                        deep = min(deep, corner - math.sqrt((u * u + v * v - 2 * c * u * v) / (1 - c * c)))
+                return min(deep, *flat.values()) > 0 and not (deep > wall and flat[closed] > wall)
+
+            return inside
+
+        for name, *made in (
+                ("a cover", (3, 3, 3, 3), 8, 2, "low"), ("two walls that lean", (0, 4, 0, 4), 9, 2, "low"), ("one wall", (5, 0, 0, 0), 6, 1.5, "low"),
+                ("each by another angle", (1, 2.5, 0.5, 6), 7, 2.2, "low"), ("a bin", (-3, -2, -3, -2), 8, 2, "top"),
+                ("a rounding as large as the wall is thick", (2, 0, 2, 0), 2, 2, "low"), ("a smaller one", (0, -4, 0, -4), 1.2, 2, "top")):
+            self.assertEqual(self.same(name, rule(*made), *housing(*made)).zones(), [], name)
+
+        for name, leans, opened, corners in ("the other end of a cover", (3, 3, 3, 3), "top", (0, 1, 2, 3)), ("square beside one that leans away", (0, -4, 0, 0), "low", (1, 2)):
+            z, made = ends[opened][1], (leans, 8, 2, opened)
+            self.same(name, rule(*made), *housing(*made), dark=lambda px, py, pz: abs(pz - z) < 8 and abs(px) > x - 16 and abs(py) > y - 16)
+            # Each end of an edge beside such a corner has to be named as open, however thin the wall is and however little it leans.
+            for wall, share in (2, 1), (0.02, 1), (0.0002, 1), (0.0002, 1 / 250):
+                small = [share * lean for lean in leans]
+                walls, zones = planes(small), Body(steps.design(one(*housing(small, 8, wall, opened)))).zones()
+                for k in corners:
+                    for (n, a), (m, b) in itertools.permutations((walls[k - 1], walls[k])):
+                        b -= 8 * (1 - solid.dot(n, m))
+                        # Where the wall that looks along x is, and the one along y, at this height.
+                        along = [(far - way[2] * z) * way[i] / (way[0] ** 2 + way[1] ** 2) for i in (0, 1) for way, far in ((n, a), (m, b))]
+                        spot = along[0] + along[1], along[2] + along[3], z
+                        self.assertLessEqual(min((zone.gap(spot) for zone in zones), default=1), 0, (name, wall, share, spot))
+
+    def test_a_plane_of_which_only_one_face_is_open(self):
+        """A slanted pin stands on the other one, beyond a groove. There the wall also goes around the foot of the pin."""
+        lean = math.radians(20)
+        way = math.sin(lean), 0, math.cos(lean)
+        body = Body(steps.design(one(
+            extruded("block", "new", box(-40, -20, 40, 20), 0, 20), extruded("groove", "cut", box(-2, -21, 2, 21), 14, 21, needs=["block"]),
+            extruded("pin", "join", ring(0, 0, 16), -8, 15, (-20, 0, 20), (way[2], 0, -way[0]), (0, 1, 0), needs=["block"]),
+            dict(id="hollow", type="shell", needs=["block"], thickness=2, open=[through(20, 0, 20)]))))
+        draw, seen = random.Random(1), Counter()
+        for _ in range(3000):
+            turn, far = draw.uniform(0, 2 * math.pi), 8 + draw.uniform(-3.5, 3.5)
+            p = far * math.cos(turn) / way[2] - 20, far * math.sin(turn), 20 - draw.uniform(-1, 4)
+            off = p[0] + 20, p[1], p[2] - 20
+            r = math.dist(off, [solid.dot(off, way) * c for c in way])
+            side = body.side(p)
+            self.assertIn(side, (None, (p[2] < 20 or r < 8) and not (p[2] < 18 or r < 6)), p)
+            seen[side] += 1
+        self.assertGreater(min(seen[True], seen[False]), 100)
+
     def test_an_edge_that_is_not_clear(self):
         """The blend goes on from there, or gets there from another one. Nobody knows how far, so none of the rim counts as sharp or as blended."""
         block = extruded("block", "new", box(0, 0, 400, 300), 0, 10), dict(
