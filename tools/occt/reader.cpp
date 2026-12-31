@@ -65,6 +65,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <vector>
 
@@ -396,11 +397,10 @@ static double farthest(const TopoDS_Face &face, double near) {
 // it, its usual way of making triangles does. So the mesh is measured, and faces with a triangle
 // that is too far off are made again before all others. A face that is meshed first keeps its
 // triangles, and those beside it then meet them. If nothing helps, the best mesh counts.
-static void add_mesh(const TopoDS_Shape &solid, double deflection,
+// `spare` is about how many triangles all solids of a request can still get that way. More would take minutes.
+static void add_mesh(const TopoDS_Shape &solid, double deflection, double &spare,
                      std::vector<double> &positions,
                      std::vector<unsigned> &indices) {
-  // One face does not get more triangles than about this for being too coarse. It would take minutes.
-  constexpr double many = 250000.;
   constexpr int rounds = 8;
   struct Request {
     double share; // of the deflection
@@ -419,7 +419,7 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection,
   TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, beside);
   // By the number of a face, how it is asked for if not as the first time.
   using Plan = std::map<int, Request>;
-  // Makes the triangles of these faces, and of those beside them, again. The others keep theirs.
+  // Makes the triangles of these faces, and of those beside them, again. The others keep theirs. Returns which were made.
   const auto mesh = [&](const Plan &plan, const std::set<int> &changed) {
     const auto ask = [&](const TopoDS_Shape &shape, const Request &request) {
       IMeshTools_Parameters how;
@@ -446,6 +446,7 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection,
     for (const auto &[share, i] : finest)
       ask(faces(i), plan.at(i));
     ask(solid, first);
+    return again;
   };
   Plan plan, best;
   double least = std::numeric_limits<double>::infinity();
@@ -453,9 +454,13 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection,
   // For each face that was too far off, how far at best, and how often another request has not helped since.
   std::map<int, std::pair<double, int>> tried;
   std::set<int> changed;
+  // How far each face is off, and about how many triangles each one of the plan gets.
+  std::map<int, double> off, cost;
+  double used = 0.;
   for (int round = 0; round < rounds; ++round) {
+    std::set<int> made_now;
     try {
-      mesh(plan, changed);
+      made_now = mesh(plan, changed);
     } catch (...) {
       // The first mesh has to be there. A better one need not.
       if (round == 0)
@@ -465,24 +470,29 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection,
     }
     changed.clear();
     double far = 0.;
-    std::map<int, double> off;
     for (int i = 1; i <= faces.Extent(); ++i) {
-      const double here = farthest(TopoDS::Face(faces(i)), deflection);
-      far = std::max(far, here);
-      if (here > 0.)
-        off[i] = here;
+      if (round == 0 || made_now.count(i))
+        off[i] = farthest(TopoDS::Face(faces(i)), deflection);
+      far = std::max(far, off[i]);
     }
     last = far < least || round == 0;
     if (last) {
       best = plan;
       least = far;
     }
+    // What to ask for now, the cheapest first.
+    std::vector<std::tuple<double, int, Request>> wanted;
     for (const auto &[i, here] : off) {
+      if (here == 0.)
+        continue;
       const auto face = TopoDS::Face(faces(i));
+      TopLoc_Location loc;
+      const auto tri = BRep_Tool::Triangulation(face, loc);
+      const double triangles = tri.IsNull() ? 0. : tri->NbTriangles();
       const Request now = plan.count(i) ? plan.at(i) : first;
       if (now.way != usual && (!std::isfinite(here) || BRepAdaptor_Surface(face).GetType() != GeomAbs_Torus)) {
-        plan[i] = {now.share, usual};
-        changed.insert(i);
+        // This has to be, so it does not count.
+        wanted.push_back({here > 5 * deflection ? 0. : triangles, i, {now.share, usual}});
         continue;
       }
       // Where a finer request has not helped three times, another one does not either.
@@ -491,14 +501,22 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection,
       least_here = std::min(least_here, here);
       if (!std::isfinite(here) || idle > 2)
         continue;
-      TopLoc_Location loc;
-      const int triangles = BRep_Tool::Triangulation(face, loc)->NbTriangles();
       // OCCT takes no deflection below its own precision.
       const double step = std::clamp(0.8 * deflection / here, 0.125, idle ? 0.25 : 0.5);
       const double next = std::max(now.share * step, 1.01 * Precision::Confusion() / deflection);
-      if (next >= now.share || triangles * now.share / next > many)
+      if (next < now.share)
+        wanted.push_back({triangles * now.share / next, i, {next, now.way}});
+    }
+    std::sort(wanted.begin(), wanted.end(), [](const auto &one, const auto &two) {
+      return std::tie(std::get<0>(one), std::get<1>(one)) < std::tie(std::get<0>(two), std::get<1>(two));
+    });
+    for (const auto &[triangles, i, request] : wanted) {
+      const double all = used + triangles - (cost.count(i) ? cost.at(i) : 0.);
+      if (all > spare)
         continue;
-      plan[i] = {next, now.way};
+      used = all;
+      cost[i] = triangles;
+      plan[i] = request;
       changed.insert(i);
     }
     if (changed.empty())
@@ -506,6 +524,7 @@ static void add_mesh(const TopoDS_Shape &solid, double deflection,
   }
   if (!last)
     mesh(best, {});
+  spare -= used;
   for (int i = 1; i <= faces.Extent(); ++i)
     add_patch(patch(TopoDS::Face(faces(i))), positions, indices);
 }
@@ -569,6 +588,8 @@ static double since(Clock::time_point start) {
 
 static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Clock::time_point start) {
   const double d = q.at("options").at("deflection");
+  // Triangles for faces whose mesh is too coarse at first.
+  double spare = 250000.;
   require(std::isfinite(d) && d > 0, "invalid deflection");
   const bool meshed = q.at("options").at("mesh");
   int solids = 0, nf = 0, ne = 0, nv = 0;
@@ -614,7 +635,7 @@ static json measure(const json &q, const std::vector<TopoDS_Shape> &shapes, Cloc
       if (add_refined(solid, d, positions, indices))
         continue;
 #endif
-      add_mesh(solid, d, positions, indices);
+      add_mesh(solid, d, spare, positions, indices);
     }
     made(count > 0, "no solids");
     solids += count;

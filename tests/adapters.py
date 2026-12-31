@@ -419,6 +419,15 @@ class Adapters(unittest.TestCase):
                 self.assertEqual(reply["status"], "ok", reply)
                 self.assertGreater(len(reply["body"]["mesh"]["indices"]), 3000)
 
+    def test_many_tight_bends_share_what_is_spent(self):
+        """Seven bends that need a very fine mesh each. A request has a time limit, so all of them together get no more than one would."""
+        bend = swept("new", sketch([0, 0, 0], 23.8), arc([0, 0, 0], [12, 0, 12], [12, 0, 0], [0, 1, 0]))
+        for adapter in ADAPTERS:
+            with self.subTest(adapter=adapter.name):
+                reply = replay(adapter, 3, bend, row("body", ([60, 0, 0], 7)), deflection=0.01)
+                self.assertEqual(reply["status"], "ok", reply)
+                self.assertLess(len(reply["body"]["mesh"]["indices"]) / 3, 350000)
+
     def test_shells_without_room(self):
         # A piece that is no wider than two walls stays solid beside one that is hollow.
         bar = precision.prism("join", [40, 0, 0], 0, 10, 2, 14)
