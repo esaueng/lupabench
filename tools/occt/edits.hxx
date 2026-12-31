@@ -16,6 +16,8 @@
 #include <ElSLib.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GeomLib_IsPlanarSurface.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_BezierSurface.hxx>
 #include <Geom_ConicalSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Plane.hxx>
@@ -73,6 +75,23 @@ static gp_Pnt foot(const gp_Pnt &p, const gp_Ax1 &axis) {
   return ElCLib::Value(ElCLib::Parameter(gp_Lin(axis), p), gp_Lin(axis));
 }
 
+// Whether a freeform surface is a plane, from a point on it and its normal there. A surface lies
+// between its poles, so it is flat when all of them are on one plane. The library's own test says
+// no to many of those, such as the sides of some tapered blocks.
+static bool is_flat(const BRepAdaptor_Surface &surface, const gp_Pnt &on,
+                    const gp_Vec &normal) {
+  const gp_Vec out = normal.Normalized();
+  const auto level = [&](const auto &poles) {
+    for (int i = 1; i <= poles->NbUPoles(); ++i)
+      for (int j = 1; j <= poles->NbVPoles(); ++j)
+        if (std::abs(out.Dot(gp_Vec(on, poles->Pole(i, j)))) > Precision::Confusion())
+          return false;
+    return true;
+  };
+  return surface.GetType() == GeomAbs_BezierSurface ? level(surface.Bezier())
+                                                    : level(surface.BSpline());
+}
+
 static Surface side_of(const TopoDS_Face &face) {
   Surface s;
   gp_Pnt2d uv;
@@ -89,7 +108,8 @@ static Surface side_of(const TopoDS_Face &face) {
   s.type = surface.GetType();
   // A loft can give a flat side a freeform surface.
   if ((s.type == GeomAbs_BSplineSurface || s.type == GeomAbs_BezierSurface) &&
-      GeomLib_IsPlanarSurface(BRep_Tool::Surface(face), Precision::Confusion()).IsPlanar())
+      (is_flat(surface, s.on, n) ||
+       GeomLib_IsPlanarSurface(BRep_Tool::Surface(face), Precision::Confusion()).IsPlanar()))
     s.type = GeomAbs_Plane;
   gp_Pnt centre = s.on;
   if (s.type == GeomAbs_Cylinder) {
