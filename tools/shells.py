@@ -1360,12 +1360,28 @@ class Core:
             both = one.a, one.b
             if one.near(spot)[1] > 0 or not any((id(s), side) in self.open for s in both for side in s.sides):
                 continue
-            for q in one.spots:
-                if math.dist(q, spot) <= reach:
-                    inside = [key for key, value in (self.skin.table(both, q) or {}).items() if value]
-                    if len(inside) != 1 or not over(both, inside[0], q):
-                        return False
+            for q in self.along(one, spot, reach):
+                table = q and self.skin.table(both, q)
+                if not table:
+                    return False
+                inside = [key for key, value in table.items() if value]
+                # With none, all four, or the two on one side of a face, there is no edge.
+                if len(inside) == 1 and not over(both, inside[0], q) or len(inside) == 3 or len(inside) == 2 and inside[0] == tuple(-k for k in inside[1]):
+                    return False
         return True
+
+    def along(self, one, spot, reach):
+        """Points of a curve on which two faces meet, from one of its ends on: those that are known, and more of them close to the end, since the known ones
+        can be farther from it than what counts here. They go both ways, also to where there is no edge. None if the curve is lost."""
+        yield from (q for q in one.spots if math.dist(q, spot) <= reach)
+        for step in (k * min(reach, 4 * one.wide) / 8 for k in (1, -1)):
+            q = spot
+            for _ in range(8):
+                way = cross(*(normal(s.surface, q) for s in (one.a, one.b)))
+                q = self.skin.onto(one.a, one.b, at(q, (step, unit(way)))) if dot(way, way) > 1e-6 else None
+                yield q
+                if q is None:
+                    return
 
     def solid_foot(self, seam):
         """What is not specified: around the rounded foot of a rib or a boss that has no hollow."""

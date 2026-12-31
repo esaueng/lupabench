@@ -3546,45 +3546,61 @@ class Housings(Slow):
         """At an opening the rounding meets the open face in a curve that is no circle, right where the straight edge of the wall ends. If the walls are square to
         the open face or lean over it, all of that is clear. If one leans away from it, its copy is carried on there, and beside the corner that is left open."""
         x, y, high = 40, 25, 30
-        ends = dict(low=((0, 0, -1), 0), top=((0, 0, 1), high))
+        ends, sides = dict(low=((0, 0, -1), 0), top=((0, 0, 1), high)), ((1, 0, x), (0, 1, y), (-1, 0, x), (0, -1, y))
 
-        def housing(name, leans, corner, wall, *opened, dark=None):
+        def housing(leans, corner, wall, opened):
             """How many degrees each wall leans inward. A negative one leans outward."""
-            ways = [(a, b, half, math.radians(lean)) for (a, b, half), lean in zip(((1, 0, x), (0, 1, y), (-1, 0, x), (0, -1, y)), leans)]
-            walls = [((a * math.cos(lean), b * math.cos(lean), math.sin(lean)), half * math.cos(lean)) for a, b, half, lean in ways]
-            # How far out each wall is at half the height, and there the edges between them.
-            out = [half - high / 2 * math.tan(lean) for _, _, half, lean in ways]
+            slopes = [math.tan(math.radians(lean)) for lean in leans]
+            # How far out the walls are at half the height, and there the edges between them.
+            out = [half - high / 2 * slope for (_, _, half), slope in zip(sides, slopes)]
             middles = [(i * out[1 - i], j * out[2 - j], high / 2) for i in (1, -1) for j in (1, -1)]
             made = [extruded("block", "new", box(-x, -y, x, y), 0, high)]
             made += [drafted(f"lean-{k}", abs(lean), (0, 0, 0), UP if lean > 0 else DOWN, through(a * half, b * half, high / 2))
-                     for k, ((a, b, half, _), lean) in enumerate(zip(ways, leans)) if lean]
-            made += [dict(id="corners", type="fillet", needs=["block"], radius=corner, edges=[through(*q) for q in middles]),
-                     dict(id="hollow", type="shell", needs=["block"], thickness=wall, open=[through(0, 0, abs(ends[end][1])) for end in opened])]
+                     for k, ((a, b, half), lean) in enumerate(zip(sides, leans)) if lean]
+            return [*made, dict(id="corners", type="fillet", needs=["block"], radius=corner, edges=[through(*q) for q in middles]),
+                    dict(id="hollow", type="shell", needs=["block"], thickness=wall, open=[through(0, 0, ends[opened][1])])]
+
+        def planes(leans):
+            turns = [(a, b, half, math.radians(lean)) for (a, b, half), lean in zip(sides, leans)]
+            return [((a * math.cos(lean), b * math.cos(lean), math.sin(lean)), half * math.cos(lean)) for a, b, half, lean in turns]
+
+        def rule(leans, corner, wall, opened):
+            """From how deep a point is below the walls, and from how far it is from the axis of the rounding between two of them."""
+            walls, [closed] = planes(leans), [end for end in ends if end != opened]
 
             def inside(*p):
-                """From how deep it is below the walls, and from how far it is from the axis of the rounding between two of them."""
                 below = [far - solid.dot(n, p) for n, far in walls]
                 deep, flat = min(below), {end: far - solid.dot(n, p) for end, (n, far) in ends.items()}
                 for k in range(4):
                     c, u, v = solid.dot(walls[k - 1][0], walls[k][0]), corner - below[k - 1], corner - below[k]
                     if u > c * v and v > c * u:
                         deep = min(deep, corner - math.sqrt((u * u + v * v - 2 * c * u * v) / (1 - c * c)))
-                return min(deep, *flat.values()) > 0 and not (deep > wall and all(flat[end] > wall for end in ends if end not in opened))
+                return min(deep, *flat.values()) > 0 and not (deep > wall and flat[closed] > wall)
 
-            return self.same(name, inside, *made, dark=dark)
+            return inside
 
-        for name, leans, corner, wall, *opened in (
+        for name, *made in (
                 ("a cover", (3, 3, 3, 3), 8, 2, "low"), ("two walls that lean", (0, 4, 0, 4), 9, 2, "low"), ("one wall", (5, 0, 0, 0), 6, 1.5, "low"),
                 ("each by another angle", (1, 2.5, 0.5, 6), 7, 2.2, "low"), ("a bin", (-3, -2, -3, -2), 8, 2, "top"),
                 ("a rounding as large as the wall is thick", (2, 0, 2, 0), 2, 2, "low"), ("a smaller one", (0, -4, 0, -4), 1.2, 2, "top")):
-            self.assertEqual(housing(name, leans, corner, wall, *opened).zones(), [], name)
+            self.assertEqual(self.same(name, rule(*made), *housing(*made)).zones(), [], name)
 
-        def beside(end):
-            """Close to where a rounding comes to an open face."""
-            return lambda px, py, pz: abs(pz - abs(ends[end][1])) < 8 and abs(px) > x - 16 and abs(py) > y - 16
-
-        for name, leans, *opened in ("the other end of a cover", (3, 3, 3, 3), "top"), ("square beside one that leans away", (0, -4, 0, 0), "low"):
-            self.assertNotEqual(housing(name, leans, 8, 2, *opened, dark=beside(*opened)).zones(), [], name)
+        for name, leans, opened, corners in ("the other end of a cover", (3, 3, 3, 3), "top", (0, 1, 2, 3)), ("square beside one that leans away", (0, -4, 0, 0), "low", (1, 2)):
+            z, made = ends[opened][1], (leans, 8, 2, opened)
+            self.same(name, rule(*made), *housing(*made), dark=lambda px, py, pz: abs(pz - z) < 8 and abs(px) > x - 16 and abs(py) > y - 16)
+            # Each end of an edge beside such a corner has to be named as open, however thin the wall is.
+            walls = planes(leans)
+            spots = []
+            for k in corners:
+                for (n, a), (m, b) in itertools.permutations((walls[k - 1], walls[k])):
+                    b -= 8 * (1 - solid.dot(n, m))
+                    # Where the wall that looks along x is, and the one along y, at this height.
+                    along = [(far - way[2] * z) * way[i] / (way[0] ** 2 + way[1] ** 2) for i in (0, 1) for way, far in ((n, a), (m, b))]
+                    spots.append((along[0] + along[1], along[2] + along[3], z))
+            for wall in 2, 0.02, 0.0002:
+                zones = Body(steps.design(one(*housing(leans, 8, wall, opened)))).zones()
+                for spot in spots:
+                    self.assertLessEqual(min((zone.gap(spot) for zone in zones), default=1), 0, (name, wall, spot))
 
     def test_an_edge_that_is_not_clear(self):
         """The blend goes on from there, or gets there from another one. Nobody knows how far, so none of the rim counts as sharp or as blended."""
