@@ -40,6 +40,14 @@ POST = {
 }
 
 
+def peg_post():
+    """The same with a peg on top and a hole in the peg, which needs the peg."""
+    side = lambda size: dict(frame=dict(origin=[4, 6, 0], x=[1, 0, 0], y=[0, 1, 0]), regions=[dict(outer=dict(circle=dict(center=[0, 0], diameter=size)))])
+    peg = dict(id="peg", type="extrude", operation="join", needs=["post"], sketch=side(6)) | {"from": "tall - 1", "to": "tall + 8"}
+    hole = dict(id="hole", type="extrude", operation="cut", needs=["peg"], sketch=side(3)) | {"from": "tall + 2", "to": "tall + 9"}
+    return POST | dict(steps=[*POST["steps"], peg, hole])
+
+
 def lip_post(size):
     """The same with a low lip along half of one side."""
     corners = [0, 0], ["wide", 0], ["wide", 12], [9, 12], [9, "12 + lip"], [0, "12 + lip"]
@@ -453,18 +461,22 @@ class Points(unittest.TestCase):
                 settle.judge(None, Path(folder), {}, dict(a="a", b="b"), {}, {}, trials(), {})
             self.assertEqual(asked[2:], [(0.001, 0.02, 2), (0.0007, 0.014, 1), (0.0004, 0.008, 1)])
 
-    def judge(self, says, impossible=(), kernels="ab", same_forms=(), own=None):
+    def judge(self, says, impossible=(), kernels="ab", same_forms=(), own=None, doc=POST):
         """Kernels of which the first two make the same shape, and what the judge says of the finished part, of the edit by faces, and of the
-        mistakes: a grade for each kernel."""
+        mistakes: a grade for each kernel, for all of them or by name. It returns how many mistakes each kernel was asked for."""
         body = dict(volume=1, area=1, bbox=dict(min=[0, 0, 0], max=[1, 1, 1]))
         names, counts = ["post", "post--taller"], []
+        self.smaller = {}
 
         def judged(options, folder, name, kind, records, adapter, other=None, fineness=None):
-            kernel, about = adapter[-1], "pair" if other else "mistakes" if name.startswith("mistakes") else None
+            kernel, about = adapter[-1], "pair" if other else name.rpartition("-")[0] if name.startswith(("mistakes", "smaller")) else None
             counts.append((name, len(records)))
             out = {}
             for case, _ in records:
-                got = says.get(about or ("faces" if case.endswith("by-faces") else "steps"), "wrong" if about == "mistakes" else "right")
+                got = says.get(about or ("faces" if case.endswith("by-faces") else "steps"), "wrong" if about in ("mistakes", "smaller") else "right")
+                got = got.get(case, "wrong") if type(got) is dict else got
+                if about == "smaller":
+                    self.smaller[case] = [f["name"] for f in json.loads((folder / f"plans/{case}.json").read_text())["features"]]
                 got = got if type(got) is str else got[[name[-1] for name in kernels].index(kernel)]
                 # A timeout has no grade.
                 out[case] = dict(verdict=got) | (dict(grade=got, result=body) if got != "timeout" else {})
@@ -472,11 +484,11 @@ class Points(unittest.TestCase):
 
         parts = {name: body | dict(shells=1, clearance=1, points={}, kernels={}) for name in names}
         with tempfile.TemporaryDirectory() as folder, patch.object(settle, "judged", side_effect=judged):
-            trials = {("a", "b"): [(name, design.history(POST), part) for name, part in parts.items()]}
-            settle.judge(SimpleNamespace(same_forms=same_forms), Path(folder), {Path("post.json"): (POST, ())}, {name: name for name in kernels},
+            trials = {("a", "b"): [(name, design.history(doc), part) for name, part in parts.items()]}
+            settle.judge(SimpleNamespace(same_forms=same_forms), Path(folder), {Path("post.json"): (doc, ())}, {name: name for name in kernels},
                          own or {name: name for name in kernels}, {Path("post.json"): dict(parts=parts)}, trials,
                          {name: dict(impossible=impossible, instead={}) for name in names})
-        return [count for name, count in counts if name.startswith("mistakes")]
+        return [count for name, count in counts if name.startswith(("mistakes", "smaller"))]
 
     def test_every_test_point_counts(self):
         """Two kernels that agree on the first points and fail one of the others have no answer. Two others that have every point right do not help:
@@ -540,6 +552,41 @@ class Points(unittest.TestCase):
                     self.judge(dict(mistakes=kernels))
         with self.assertRaisesRegex(ValueError, "the judge takes for the part"):
             self.judge(dict(mistakes=("right", "wrong")), every)
+
+    def test_a_mistake_that_needs_more_left_out(self):
+        """Without the peg no kernel can make the hole in it. So the judge gets the part without both. A step that nothing needs has to be made as it is."""
+        doc, unmade = peg_post(), lambda *names: {name: "refused" for name in names}
+        self.assertEqual([what for what, _ in settle.mistakes(doc, 0)][:2], ["without step peg", "without step hole"])
+        count = sum(len(settle.mistakes(doc, k)) for k in (0, 1))
+        self.assertEqual(self.judge(dict(mistakes=unmade("post--0")), doc=doc), [count, 1, 1])
+        self.assertEqual(self.smaller, {"post--0": ["post"]})
+        # The edit moves both, so its mistakes are the same two.
+        self.assertEqual(self.judge(dict(mistakes=unmade("post--0", "post--taller--0"), smaller=("refused", "wrong")), doc=doc), [count, 2, 2, 2])
+        self.assertEqual({*self.smaller}, {"post--0", "post--taller--0"})
+        for grades in ("refused", "timeout"), ("invalid", "refused"):
+            with self.subTest(grades), self.assertRaisesRegex(ValueError, r"has not seen them: post--0 \(without step peg\)$"):
+                self.judge(dict(mistakes=unmade("post--0"), smaller=grades), doc=doc)
+        for grade in "right", "close":
+            with self.subTest(grade), self.assertRaisesRegex(ValueError, r"takes for the part: post--0 \(without step peg\)$"):
+                self.judge(dict(mistakes=unmade("post--0"), smaller=grade), doc=doc)
+        with self.assertRaisesRegex(ValueError, r"has not seen them: post--1 \(without step hole\)$"):
+            self.judge(dict(mistakes=unmade("post--0", "post--1")), doc=doc)
+        self.assertEqual({*self.smaller}, {"post--0"})
+
+    def test_what_hangs_on_a_step(self):
+        """Nothing is left that needs what is gone, also of an edited part."""
+        for name, doc in DOCS.items():
+            for k in 0, len(doc["edits"]):
+                now = design.edited(doc, doc["edits"][-1]["id"]) if k else doc
+                history, needs = design.history(now), {step["id"]: {*step.get("needs", ())} for step in now["steps"]}
+                for what, made in settle.less(doc, k).items():
+                    with self.subTest(name, k=k, what=what):
+                        here, first = {f["name"] for f in made["features"]}, what.removeprefix("without step ")
+                        self.assertNotIn(first, here)
+                        self.assertLess(here, {f["name"] for f in settle.without(history, first)["features"]})
+                        self.assertTrue(all(needs[one] <= here for one in here))
+                        for one in made["features"]:
+                            self.assertLessEqual({*one.get("of", {}).get("names", ())}, here)
 
     def test_mistakes_change_the_part(self):
         for name, doc in DOCS.items():
