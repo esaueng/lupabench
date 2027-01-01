@@ -45,8 +45,8 @@ SHAPE = ("volume", "area", "surface", "probes", "material witness", "bbox", "top
 NO_PART = ("refused", "unsupported-feature", "crash", "timeout")
 # What the recipe checker gets for one part, in seconds.
 PATIENCE = 30
-# A smaller part gets a tenth of all the time in a kernel, or twice what the whole one took, and so many seconds at least.
-SHORTEST = 2
+# One request gets a fifth of all the time, or twice what the whole part took the kernel, and so many seconds at least.
+SHARE, SHORTEST = 5, 2
 # How fine the mesh of a part is while nobody has measured it yet, as a share of its size.
 FINENESS = 1e-3
 # What moves with a part, and what only turns with it. In a sketch the same names have two numbers, and those stay.
@@ -94,15 +94,20 @@ def said(way):
 
 
 class Kernel:
-    def __init__(self, command, seconds):
-        self.command, self.words, self.seconds = str(command), shlex.split(str(command)), seconds
+    """`seconds` is the limit for one request, and nothing is asked for long after `until`."""
+
+    def __init__(self, command, seconds, until=math.inf):
+        self.command, self.words, self.seconds, self.until = str(command), shlex.split(str(command)), seconds, until
+
+    def limit(self):
+        return min(self.seconds, max(SHORTEST, self.until - time.monotonic()))
 
     def ask(self, request):
         """What it answers. All that it has started ends with it."""
         pipe = subprocess.PIPE
         with subprocess.Popen(self.words, stdin=pipe, stdout=pipe, stderr=subprocess.DEVNULL, start_new_session=True) as process:
             try:
-                out, _ = process.communicate(json.dumps(dict(protocol="lupabench/1") | request).encode(), timeout=self.seconds)
+                out, _ = process.communicate(json.dumps(dict(protocol="lupabench/1") | request).encode(), timeout=self.limit())
             except subprocess.TimeoutExpired:
                 return dict(status="timeout")
             finally:
@@ -409,11 +414,14 @@ class Search:
     def __init__(self, options, part, limits, work, end, threads, recipes):
         self.options, self.part, self.limits, self.work, self.end = options, part, limits, Path(work), end
         self.threads, self.recipes = threads, recipes
-        # No single request may take all the time. What the whole part takes, a smaller one may take twice (`begin`).
-        seconds = min(limits["timeout"] / 1000, max(SHORTEST, options.seconds))
-        self.kernel, *others = (Kernel(command, seconds) for command in (options.adapter, *options.other))
-        mine = self.kernel.name()
-        self.others = [(f"another build of {name}" if name == mine else name, other) for other in others if (name := other.name())]
+        seconds = min(limits["timeout"] / 1000, max(SHORTEST, options.seconds / SHARE))
+        self.kernel, *others = kernels = [Kernel(command, seconds, end) for command in (options.adapter, *options.other)]
+        # All are asked at once, so that however many do not answer, they take the time of one.
+        with ThreadPoolExecutor(len(kernels)) as together:
+            mine, *names = together.map(Kernel.name, kernels)
+        self.others = [(f"another build of {name}" if name == mine else name, other) for name, other in zip(names, others) if name]
+        # The whole part may take the kernel longer than a smaller one (`begin`).
+        self.kernel.seconds = min(limits["timeout"] / 1000, max(SHORTEST, options.seconds))
         if not self.others:
             raise ValueError(f"{' and '.join(other.command for other in others)}: not an adapter")
         self.found, self.seen, self.tries, self.count = None, set(), Counter(), itertools.count()
@@ -427,10 +435,11 @@ class Search:
         """It fails this way, and so long the kernel took to say so."""
         self.way, self.words = way, words if type(words) is tuple else None
         self.quick = bool(self.words) if way[0] in NO_PART else way[1] in ("shape", "number")
-        for kernel in (self.kernel, *(other for _, other in self.others)):
-            # If the failure is that it takes too long, the kernel needs its whole limit.
-            if kernel is not self.kernel or way[0] != "timeout":
-                kernel.seconds = min(kernel.seconds, max(SHORTEST, self.options.seconds / 10, 2 * took))
+        if way[0] == "timeout":
+            # Then it needs its whole limit for each part, also at the end.
+            self.kernel.until = math.inf
+        else:
+            self.kernel.seconds = min(self.kernel.seconds, max(SHORTEST, self.options.seconds / SHARE, 2 * took))
 
     def judged(self, kernel, history, expected):
         """The row of one case."""
@@ -440,7 +449,7 @@ class Search:
 
     def row(self, kernel, where, folder, key):
         words = [self.options.cli, "case", where, folder, "--id", key, "--adapter", kernel.command]
-        words += ["--timeout-ms", str(round(kernel.seconds * 1000)), "--deflection", self.limits["deflection"]]
+        words += ["--timeout-ms", str(round(kernel.limit() * 1000)), "--deflection", self.limits["deflection"]]
         done = subprocess.run(words, capture_output=True, text=True)
         if done.returncode:
             raise ValueError(f"lupabench case: {done.stderr.strip()}")

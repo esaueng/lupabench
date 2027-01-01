@@ -12,6 +12,8 @@ import select
 import subprocess
 import sys
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -295,6 +297,19 @@ class Toy(Runs):
         mute.chmod(0o700)
         report, _ = self.found(self.key, adapter, mute, TOY, seconds=20, name="with-a-mute")
         self.assertEqual(report["after"]["curves"], 3)
+        # However many there are, they take the time of one, also with a long time limit. The same goes for those that never finish a part.
+        part = (history(prism(*self.FIVE)),)
+        for others, known in ([mute] * 6 + [TOY], 1), ([hangs] * 6, 6):
+            start = time.monotonic()
+            options = SimpleNamespace(adapter=adapter, other=others, seconds=10)
+            search = minimize.Search(options, part, dict(timeout=60_000), self.root, start + 10, None, None)
+            self.assertEqual(len(search.others), known)
+            if known == 6:
+                search.end = search.kernel.until = start + 3
+                for _, other in search.others:
+                    other.until = start + 3
+                self.assertEqual(search.answered(part), "right in no other kernel")
+            self.assertLess(time.monotonic() - start, 8 if known == 1 else 18)
         slow = self.adapter("hang", name="slow")
         self.assertIn("needs --seconds 4 at least", self.cut(self.key, slow, TOY, seconds=3, name="slow-smaller").stderr)
 

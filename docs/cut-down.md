@@ -61,7 +61,7 @@ about each one.
   that must be refused, and STEP files stay as they are.
 - A part with an edit by faces also keeps the history that makes the edited part without it. Each change is made in both, and the other
   kernel has to make the same part of both. The edit itself stays, or goes as a whole.
-- It stops after `--seconds`, 600 unless you say otherwise, with what it has by then. No single part may take a kernel longer than a tenth of
+- It stops after `--seconds`, 600 unless you say otherwise, with what it has by then. No single part may take a kernel longer than a fifth of
   that, or twice as long as the whole part took.
 - If the failure is that the kernel takes too long, each part needs its whole time limit, so few are tried. With less time than four
   such limits it does not start.
