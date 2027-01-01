@@ -319,7 +319,8 @@ def keep(name, entry, source, commit):
 def others(kernels, name, entry):
     """What is built and can say what is right where this build fails: other kernels first, and
     then older builds of this one, which may share its mistakes."""
-    found, mine = [], (home(name) / entry["adapter"]).read_bytes()
+    found, mine = [], home(name) / entry["adapter"]
+    mine = mine.read_bytes() if mine.is_file() else None
     for other in (other for other in kernels if other != name):
         try:
             found.append(home(other) / find(kernels, other)["adapter"])
