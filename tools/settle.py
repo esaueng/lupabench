@@ -313,6 +313,18 @@ def judged(options, folder, name, kind, records, adapter, other=None, fineness=F
     return rows
 
 
+def unlike(options, folder, name, trials, one, other):
+    """The parts that two kernels do not make alike, and what the judge says of them. A trial has the name, the history and the numbers of a part."""
+    for finer in FINER:
+        # The distance of the test points sets how fine the meshes are too, where it asks for more.
+        records = [(part, case(history, answer | dict(clearance=finer * answer["clearance"]))) for part, history, answer in trials]
+        rows = judged(options, folder, f"{name}-{finer}", "synthetic", records, one, other, finer * FINENESS)
+        trials = [trial for trial in trials if rows[trial[0]].get("grade") != "right"]
+        if not trials:
+            break
+    return {part: rows[part] for part, _, _ in trials}
+
+
 def case(history, answer, rebuilt=None):
     """A case with a settled answer. `rebuilt` makes the finished part without an edit by faces."""
     out = dict(format="lupabench.case/1", history=history, parameters=dict(design=history["id"]), expected=design_jobs.expected(answer))
@@ -468,17 +480,9 @@ def judge(options, folder, docs, kernels, own, answers, trials, support):
     """Each part against that of the other kernel, then what every kernel makes, by steps and by faces, and at last the mistakes. `support` is what the
     recipe checker says of each part, such as which mistakes ask for something that no kernel can make, and `own` the name of each kernel without its version."""
     pairs = {name: two for two, some in trials.items() for name, _, _ in some}
-    for k, ((one, other), left) in enumerate(trials.items()):
-        for finer in FINER:
-            # The distance of the test points sets how fine the meshes are too, where it asks for more.
-            records = [(name, case(history, answer | dict(clearance=finer * answer["clearance"]))) for name, history, answer in left]
-            rows = judged(options, folder, f"pair-{k}-{finer}", "synthetic", records, kernels[one], kernels[other], finer * FINENESS)
-            left = [trial for trial in left if rows[trial[0]].get("grade") != "right"]
-            if not left:
-                break
-        else:
-            name = left[0][0]
-            raise ValueError(f"{name}: {one} and {other} do not make the same part: {json.dumps(rows[name])[:600]}")
+    for k, ((one, other), some) in enumerate(trials.items()):
+        for name, row in unlike(options, folder, f"pair-{k}", some, kernels[one], kernels[other]).items():
+            raise ValueError(f"{name}: {one} and {other} do not make the same part: {json.dumps(row)[:600]}")
     asked = [(path, k, history, direct) for path, (doc, chains) in docs.items() for k, (history, direct) in enumerate(forms(doc, chains))
              if history["id"] in answers[path]["parts"]]
     records = [record for path, (doc, chains) in docs.items() for record in cases(doc, answers[path], chains)]

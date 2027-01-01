@@ -81,6 +81,7 @@ docs/compare-kernels.md
 docs/design-format.md
 docs/design.md
 docs/designs.md
+docs/evidence.md
 docs/jobs.md
 docs/kernel-numbers.md
 docs/kernels.md
@@ -142,6 +143,7 @@ tests/changes.py
 tests/commit_privacy.py
 tests/compare.py
 tests/design.py
+tests/evidence.py
 tests/fetch.rs
 tests/fetch_deepcad.py
 tests/harness.rs
@@ -179,6 +181,7 @@ tools/design.py
 tools/design_jobs.py
 tools/drafts.py
 tools/edits.py
+tools/evidence.py
 tools/exchange.py
 tools/features.py
 tools/files.txt

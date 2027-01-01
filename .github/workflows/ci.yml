@@ -40,6 +40,7 @@ jobs:
           python3 -B tests/compare.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/design.py
           python3 -B tests/settle.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/evidence.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/trial.py target/debug/lupabench target/debug/lupabench-toy-adapter
 
   # Is a compiled part the one its design describes, and is what says so right wherever a formula knows?
