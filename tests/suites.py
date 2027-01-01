@@ -15,7 +15,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import intelligence as intel
 import local_advisor
 import suites
-from minimize import failure_key, minimize
 from mistakes import built, measured
 
 CLI = Path(sys.argv[1]).resolve()
@@ -267,16 +266,6 @@ print(json.dumps(dict(protocol='lupabench/1',status='hello',kernel=sys.argv[1].r
             )
             self.assertIn("different kernel", r.stderr)
 
-    def test_reduction_distinguishes_witnesses(self):
-        def key(index):
-            return failure_key(
-                dict(verdict="mismatch", cause=f"material witness: {index}")
-            )
-
-        self.assertNotEqual(key(1), key(0))
-        self.assertNotEqual(key(2), key(1))
-        self.assertEqual(key(2), key(2))
-
     def test_witness_and_independent_dimensions(self):
         def altered():
             for k, b in suites.generated("precision", 20, 14, "block"):
@@ -397,7 +386,7 @@ print(json.dumps(dict(model='fixture',version='1',hypothesis='check variation',v
             *self.advice, "--ledger", bad, "--output", self.work / "private", ok=False
         )
 
-    def test_import_and_reduction(self):
+    def test_import(self):
         stub = self.work / "refuse.py"
         stub.write_text("""import json,sys
 q=json.load(sys.stdin)
@@ -408,30 +397,6 @@ else:
 print(json.dumps(dict(protocol='lupabench/1',**r)))
 """)
         cmd = f"{sys.executable} {stub}"
-        suite = self.work / "holes"
-        suites.write_suite(
-            suite,
-            "precision",
-            "test",
-            "Apache-2.0",
-            suites.generated("precision", 5, 23, "plate"),
-        )
-        failed = self.run_suite("refused", adapter=cmd, suite=suite)
-        args = type(
-            "Options",
-            (),
-            dict(
-                cli=CLI,
-                adapter=cmd,
-                reference_adapter=None,
-                suite=suite,
-                ledger=failed,
-                id=load(failed)["rows"][0]["id"],
-                output=self.work / "reduced",
-            ),
-        )
-        minimize(args)
-        self.assertEqual(load(args.output / "reduction.json")["after"], 0)
         ext = self.work / "external"
         suites.write_suite(
             ext,

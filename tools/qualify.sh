@@ -9,6 +9,7 @@
 # FULL=true runs every Synthetic case. COUNT is the number of DeepCAD cases. To compare two
 # builds, `tools/kernel.py run --against` sets BEFORE=true for the first one, which is only
 # run, and then AGAINST to its results, to which the second one is held.
+# SMALLER is how many seconds each pool has to cut down what fails now (docs/cut-down.md).
 #
 # One failing pool never hides the others, and any failure fails the run.
 # There is no `set -e`: every stage returns its status and the loop collects it.
@@ -30,6 +31,9 @@ quick=
 side=()
 [[ ${BEFORE:-} != true ]] || side=(--before)
 adapter=$(python3 -B tools/kernel.py adapter "$kernel" "${side[@]}") || exit 1
+found=$(python3 -B tools/kernel.py others "$kernel") || exit 1
+others=()
+while read -r other; do [[ -z $other ]] || others+=(--other "$other"); done <<< "$found"
 pools=$(python3 -B tools/kernel.py pools "$kernel" "$@") || exit 1
 sha=$(git -C ".lupabench/$kernel${side:+.before}" rev-parse HEAD) || exit 1
 machine=$(. /etc/os-release && echo "$ID-${VERSION_ID:-}") || exit 1
@@ -147,6 +151,8 @@ changes() {
     arcade | zero) options=(--reference-adapter "$reader" --counts-only) ;;
     synthetic) options=(--reference-adapter "$reader") ;;
   esac
+  # What is not shown is not cut down either.
+  [[ $suite == arcade || $suite == zero ]] || options+=(--smaller "${SMALLER:-120}" "${others[@]}")
   python3 -B tools/changes.py --cli "$cli" --before "$1" --after "$(ledger "$out")" --name "$suite" \
     --cases "$cases" --adapter "$adapter" --output "$out/$suite/changes" "${options[@]}" >> "$summary"
 }

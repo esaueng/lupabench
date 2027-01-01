@@ -184,13 +184,4 @@ never controls a command or an output path. A fresh development seed produces
 25 proposed designs. Run them through the synthetic suite and inspect them before
 considering adoption. No proposal enters an existing benchmark.
 
-For an original tube, plate or flange mismatch or refusal, try successively
-smaller prefixes of the hole pattern. The original must reproduce and the
-same failure class must survive, including the exact witness for material
-failures. This reducer does not claim a global minimum.
-
-```sh
-python3 -B tools/minimize.py --ledger results/synthetic/ledger.json \
-  --suite cache/synthetic --id "$FAILED_ID" --cli "$cli" --adapter "$ADAPTER" \
-  --reference-adapter target/occt-reference --output results/reduction
-```
+To find the few steps of a failing part that its failure takes, [cut it down](cut-down.md).

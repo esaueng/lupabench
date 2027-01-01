@@ -35,6 +35,7 @@ jobs:
           python3 -B tests/jobs.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/kernels.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/changes.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/cut_down.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/quick.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/larger.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/compare.py target/debug/lupabench target/debug/lupabench-toy-adapter
@@ -130,6 +131,7 @@ jobs:
           cargo +stable build --locked --release --bins
           sh tools/occt/build.sh /usr target/occt-reference --probes
           python3 -B tests/suites.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-reference
+          python3 -B tests/cut_down.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-kernel Kernel
           python3 -B tests/campaigns.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
           python3 -B tests/mistakes.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
           python3 -B tests/right_work.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes

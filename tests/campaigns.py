@@ -294,6 +294,8 @@ synthetic = "strict"
         self.assertNotIn("###", summary)
 
         (self.root / "calls").unlink()
+        # Another kernel is here, which can say what is right where this one fails.
+        script(self.root / "target" / "occt-kernel", "")
         done, ran, calls, summary = self.qualify("generated", "imports", AGAINST="results/other")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(ran, list(self.POOLS))
@@ -308,6 +310,8 @@ synthetic = "strict"
         for name, call in explained.items():
             self.assertIn(f"--before results/other/{name}/combined/ledger.json", call)
             self.assertEqual("--counts-only" in call, name in ("arcade", "zero"))
+            self.assertEqual("--smaller 120 --other target/occt-kernel" in call, name not in ("arcade", "zero"))
+            self.assertEqual("--smaller" in call, name not in ("arcade", "zero"))
         self.assertEqual(self.qualify("imports", AGAINST="results/other", FAIL=" gate ")[0].returncode, 0)
         # A pool without a baseline can be compared too.
         text = (self.root / "kernels.toml").read_text().split("[mykernel.pools]")[0]

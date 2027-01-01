@@ -33,7 +33,8 @@ sys.argv = sys.argv[:1]
 ADAPTER = '''#!{python}
 import json, os, subprocess, sys, time
 data = sys.stdin.buffer.read()
-key = json.loads(data).get("id")
+# What is left of a case when it is cut down has the same mistake.
+key = (json.loads(data).get("id") or "").partition("-smaller")[0]
 does = json.loads({table!r}).get(key)
 if does == "crash":
     sys.exit(3)
@@ -204,7 +205,8 @@ class Changes(Runs):
     def test_what_a_kernel_says_cannot_change_the_report(self):
         bad = self.run_with("bad", c0="refuse `| # x\\n<b>")
         text = self.report(self.good, bad)[1]
-        self.assertEqual(text.count("```"), 2)
+        # The case, and how to cut it down.
+        self.assertEqual(text.count("```"), 4)
         self.assertIn("`boolean:cut: '| ", text)
 
     def test_two_experiments_do_not_compare(self):
@@ -417,21 +419,63 @@ class Changes(Runs):
         # The smallest has the fewest steps, and then the fewest curves.
         self.assertEqual(min(["c1", "b1"], key=lambda k: changes.size(cases, k)), "b1")
 
-    def test_a_pattern_of_holes_can_be_cut_down(self):
-        key, data = next(suites.generated("precision", 1, 5, "plate"))
-        cases = changes.Cases(self.suite, CLI)
-        doc = json.loads(data)
-        cases.found[key] = doc["history"]["features"], doc["parameters"]
-        options = type("", (), dict(after="l.json", cli=CLI, adapter="a", reference_adapter=None))
-        command = shlex.split(changes.smaller({}, cases, key, "mismatch", options))
-        # The reducer knows every option.
-        done = subprocess.run([sys.executable, *command[1:]], cwd=ROOT, capture_output=True, text=True)
-        self.assertIn("l.json", done.stderr)
-        self.assertNotIn("usage:", done.stderr)
-        self.assertIsNone(changes.smaller({}, cases, self.keys[0], "mismatch", options))
-        # It reduces a wrong part and a refusal, and nothing else.
-        self.assertTrue(changes.smaller({}, cases, key, "refused", options))
-        self.assertIsNone(changes.smaller({}, cases, key, "crash", options))
+    def test_each_group_is_cut_down(self):
+        bad = self.run_with("bad", c0="refuse", c1="wrong", c2="crash", c3="crash")
+        found, text = self.report(self.good, bad, "--other", TOY, "--smaller", "60")
+        self.assertEqual(len(found["groups"]), 3)
+        self.assertEqual(text.count("**Cut down to 1 step and "), 3)
+        for k, group in enumerate(found["groups"]):
+            with self.subTest(now=group["now"]):
+                smaller = group["smaller"]
+                self.assertEqual(smaller["id"], group["ids"][0])
+                self.assertLessEqual(smaller["after"]["curves"], smaller["before"]["curves"])
+                self.assertIn("another build of toy", smaller["by"])
+                kept = json.loads((self.root / f"report/smaller/{k + 1}/reduction.json").read_text())
+                self.assertEqual(smaller, kept | dict(again=smaller["again"]))
+                # The command in the report runs the smaller part, and it fails as the whole one does.
+                self.assertIn(smaller["again"], text)
+                row = json.loads(subprocess.run(["bash", "-c", smaller["again"]], capture_output=True, text=True).stdout)
+                self.assertEqual((row["id"], row["verdict"]), (smaller["smaller"], group["now"].split()[0]))
+        # The next report takes the place of this one.
+        self.report(self.good, self.good, "--other", TOY, "--smaller", "60")
+        self.assertFalse((self.root / "report/smaller").exists())
+
+    def test_what_is_not_cut_down(self):
+        bad = self.run_with("bad", c0="refuse")
+        # Nobody says what is right, or there is no time for it. Then the report has the command, and the reducer knows every option in it.
+        for words in ((), ("--smaller", "9"), ("--other", TOY)):
+            found, text = self.report(self.good, bad, *words)
+            [group] = found["groups"]
+            self.assertNotIn("smaller", group)
+            self.assertIn(group["longer"], text)
+        command = shlex.split(group["longer"])
+        command = [str(self.root / "own") if before == "--output" else os.path.expanduser(word) for before, word in zip(["", *command], command)]
+        done = subprocess.run([sys.executable, *command[1:], "--seconds", "20"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(json.loads(done.stdout)["id"], self.keys[0], done.stderr)
+        # Nothing of a part that is not ours is shown.
+        self.assertNotIn("minimize", self.report(self.good, bad, "--counts-only")[1])
+        # Whatever goes wrong there, the report still says what is worse.
+        found, text = self.report(self.good, bad, "--other", "/bin/true", "--smaller", "9")
+        self.assertIn("It was not cut down: `/bin/true: not an adapter`.", text)
+        self.assertIn("1 worse", text)
+        # Somebody who never answers takes the time of the pool, and not that of each group.
+        worse = self.run_with("worse", c0="refuse", c1="wrong", c2="crash", c3="invalid", c4="refuse for another reason")
+        mute = self.root / "mute"
+        mute.write_text("#!/bin/sh\nsleep 300\n")
+        mute.chmod(0o700)
+        start = time.monotonic()
+        found, text = self.report(self.good, worse, "--other", mute, "--smaller", "3")
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertEqual(len(found["groups"]), 5)
+        self.assertIn("5 worse", text)
+        # No other kernel makes any of it.
+        found, text = self.report(self.good, bad, "--other", self.adapter("none", c0="crash"), "--smaller", "20")
+        self.assertIn("No simpler part fails like that and is right in another kernel", text)
+        # A case that is gone cannot be run, and neither can one without a reference.
+        groups = [dict(now=now, ids=[self.keys[0]]) for now in ("missing", "reference-invalid")]
+        options = type("", (), dict(output=self.root / "none", smaller=9, other=[TOY]))
+        changes.cut_down({}, groups, changes.Cases(self.suite, CLI), options)
+        self.assertEqual([group.keys() for group in groups], [{"now", "ids"}] * 2)
 
     def test_a_dataset_without_a_manifest(self):
         self.suite = ROOT / "fixtures/deepcad/synthetic"
@@ -448,6 +492,22 @@ class Changes(Runs):
         self.assertTrue(found["groups"][0]["size"])
         row = json.loads(subprocess.check_output(["bash", "-c", found["groups"][0]["again"]]))
         self.assertEqual(row["id"], found["groups"][0]["ids"][0])
+        # How small a part of it gets is told, and what is in it stays in the folder. An error can have some of it too.
+        bad = self.root / "bad"
+        bad.write_text(f"#!/bin/sh\nLUPABENCH_TOY_SKEW=0.5 exec {TOY}\n")
+        bad.chmod(0o700)
+        ledgers[1] = self.root / "bad-run/ledger.json"
+        command = [CLI, "run", "--corpus", self.suite, "--adapter", bad, "--output", ledgers[1].parent]
+        subprocess.run(command, check=True, capture_output=True)
+        found, text = self.report(*ledgers, "--other", TOY, "--smaller", "20", adapter=bad)
+        self.assertEqual(found["groups"][0]["smaller"]["steps"], ["new extrude"])
+        self.assertRegex(text, r"\*\*Cut down to 1 step and \d curves\*\*, it still fails like that\. It is right in another build of toy")
+        self.assertNotIn("extrude,", text)
+        self.assertNotIn(": new extrude", text)
+        found, text = self.report(*ledgers, "--other", "/bin/true", "--smaller", "20", adapter=bad)
+        self.assertIn("/bin/true", found["groups"][0]["smaller"]["error"])
+        self.assertIn("It was not cut down.\n", text)
+        self.assertNotIn("/bin/true", text)
 
         # A run of one case says nothing about the others.
         command = [CLI, "run", "--corpus", self.suite, "--adapter", TOY, "--count", "1"]
