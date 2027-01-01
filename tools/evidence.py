@@ -58,10 +58,12 @@ def two(kernels, same, out=None):
     return next((pair for pair in combinations(there, 2) if [*pair] in same), None)
 
 
-def split(rows, answer, out=None):
-    """Whether the two forms of an edit may ask for different parts: some kernel makes another part by faces, and none makes the right one."""
-    got = {row["got"] for kernel, row in rows.items() if maker(kernel) != out}
-    return answer["by_faces"].get("forms") != settle.SHOWN and bool(got & {"wrong", "close"}) and "right" not in got
+def split(rows, shown, out=None):
+    """Whether its two forms may ask for different parts, as tools/settle.py sees it: some kernel makes another part by faces, and none makes the right one.
+    If it was shown without a kernel that they ask for the same, it takes two that share no code."""
+    got = {kernel: row["got"] for kernel, row in rows.items() if maker(kernel) != out}
+    others = {maker(kernel) for kernel, some in got.items() if some in ("wrong", "close")}
+    return "right" not in got.values() and len(others) > shown
 
 
 def run(options):
@@ -76,7 +78,7 @@ def run(options):
     if len({*map(maker, kernels)}) < 2:
         raise ValueError("it takes two kernels that share no code")
     programs = {name: sha(Path(adapter)) for name, adapter in kernels.items()}
-    parts, none, cases = {}, {}, []
+    parts, none = {}, {}
     for path in options.designs:
         doc, chains = settle.read(path)
         if not settle.kept(path).is_file():
@@ -90,6 +92,9 @@ def run(options):
             parts[name] = history, direct, answers["parts"][name]
     if not parts:
         return dict(format=FORMAT, kernels=programs, none=none, parts={}, without={maker(kernel): dict(gone=[], changed={}) for kernel in kernels})
+
+    def shown(answer):
+        return answer["by_faces"].get("forms") == settle.SHOWN
 
     def graded(stage, some):
         """What every kernel makes of some parts, by steps and by faces. `some` has the answers."""
@@ -110,10 +115,23 @@ def run(options):
     with tempfile.TemporaryDirectory(dir=options.work) as folder:
         folder = Path(folder)
         rows = graded("all", {name: answer for name, (_, _, answer) in parts.items()})
+        # Who has just left out an edit by faces? Only the test points of the part before it tell, because a hole that moves changes no volume.
+        for k, (kernel, adapter) in enumerate(kernels.items()):
+            records = []
+            for name, (_, direct, _) in parts.items():
+                before, faces = name.rpartition("--")[0], settle.by_faces(name)
+                if direct and before in parts and rows[faces][kernel]["got"] == "wrong":
+                    records.append((faces, settle.case(direct | dict(id=faces), parts[before][2], parts[before][0] | dict(id=faces))))
+            for case, row in settle.judged(options, folder, f"before-{k}", "precision", records, adapter).items() if records else ():
+                rows[case][kernel]["undone"] = outcome(row) in ("right", "close")
         same = {name: [] for name in parts}
         for k, (one, other) in enumerate(combinations(kernels, 2)):
-            trials = [(name, history, answer) for name, (history, _, answer) in parts.items() if rows[name][one]["got"] == rows[name][other]["got"] == "right"]
-            if maker(one) == maker(other) or not trials:
+            if maker(one) == maker(other):
+                continue
+            # Both can make the same part while one of them is only close to the answer, so it is held to the part of the first one.
+            trials = [(name, history, answer | {number: rows[name][one][number] for number in NUMBERS}) for name, (history, _, answer) in parts.items()
+                      if {rows[name][one]["got"], rows[name][other]["got"]} <= {"right", "close"} and alike_in_numbers(rows[name][one], rows[name][other])]
+            if not trials:
                 continue
             differ = settle.unlike(options, folder, f"pair-{k}", trials, kernels[one], kernels[other])
             for name, _, _ in trials:
@@ -121,23 +139,24 @@ def run(options):
                     same[name].append([one, other])
         without = {}
         for k, out in enumerate(dict.fromkeys(map(maker, kernels))):
-            gone, other = [], {}
-            for name, (_, direct, answer) in parts.items():
-                faces = settle.by_faces(name)
-                pair = two(kernels, same[name], out)
-                if not pair or direct and split(rows[faces], answer, out):
-                    gone.append(name)
-                elif any(rows[name][pair[0]][number] != answer[number] for number in NUMBERS):
-                    other[name] = answer | {number: rows[name][pair[0]][number] for number in NUMBERS}
-            again = graded(f"without-{k}", other) if other else {}
-            changed = {case: {kernel: [rows[case][kernel]["got"], row["got"]] for kernel, row in some.items() if row["got"] != rows[case][kernel]["got"]}
-                       for case, some in again.items()}
-            without[out] = dict(gone=gone, changed={case: some for case, some in changed.items() if some})
+            pairs, other = {name: two(kernels, same[name], out) for name in parts}, {}
+            for name, pair in pairs.items():
+                if pair and any(rows[name][pair[0]][number] != parts[name][2][number] for number in NUMBERS):
+                    other[name] = parts[name][2] | {number: rows[name][pair[0]][number] for number in NUMBERS}
+            # By the new numbers everybody can have another grade, and the answer may be turned down for that.
+            now = rows | (graded(f"without-{k}", other) if other else {})
+            gone = [name for name, (_, direct, answer) in parts.items() if not pairs[name] or any(now[name][kernel]["got"] != "right" for kernel in pairs[name])
+                    or direct and split(now[settle.by_faces(name)], shown(answer), out)]
+            changed = {}
+            for case in (case for name in other if name not in gone for case in (name, settle.by_faces(name)) if case in now):
+                if some := {kernel: [rows[case][kernel]["got"], row["got"]] for kernel, row in now[case].items() if row["got"] != rows[case][kernel]["got"]}:
+                    changed[case] = some
+            without[out] = dict(gone=gone, changed=changed)
     out = {}
     for name, (_, direct, answer) in parts.items():
         out[name] = dict(answer=answer["digest"], same=same[name], steps=rows[name])
         if direct:
-            out[name] |= dict(faces=rows[settle.by_faces(name)], shown=answer["by_faces"].get("forms") == settle.SHOWN)
+            out[name] |= dict(faces=rows[settle.by_faces(name)], shown=shown(answer))
     return dict(format=FORMAT, kernels=programs, none=none, parts=out, without=without)
 
 
@@ -171,6 +190,9 @@ def fitted(entry):
     needs = {"kernel", "cause", "says", "note"}
     if not needs <= {*entry} <= needs | {"cases"} or entry["cause"] not in CAUSES:
         raise ValueError(f"a cause needs kernel, says, note, and as cause one of {', '.join(CAUSES)}: {entry}")
+    cases = entry.get("cases", [])
+    if type(cases) is not list or not all(type(word) is str for word in [*cases, *(entry[key] for key in needs)]):
+        raise ValueError(f"everything in a cause is text, and cases is a list of names: {entry}")
     return entry | dict(fits=re.compile(entry["says"]))
 
 
@@ -198,7 +220,7 @@ def fits(entry, case, kernel, row):
 
 
 def said(row):
-    return ": ".join(filter(None, (row["got"], row.get("by") if row.get("by") != "kernel" else None, row["why"])))
+    return ": ".join(filter(None, (row["got"], row.get("by") if row.get("by") != "kernel" else None, row["why"], "the edit is not done" if row.get("undone") else None)))
 
 
 def results(data):
@@ -210,14 +232,13 @@ def results(data):
 
 
 def disputed(data):
-    """The cases of which two kernels that share no code make the same part, and it is not the answer. If they left out an edit by faces, they are just wrong."""
+    """The cases of which two kernels that share no code make another part, both with the same volume, area and box. It may be the same one, and then the
+    answer may be wrong. If they left out an edit by faces, they are just wrong, and so they are if its two forms are known to ask for the same part."""
     for case, form, name, rows in results(data):
         if form == "faces" and data["parts"][name]["shown"]:
             continue
-        before = data["parts"].get(name.rpartition("--")[0], {}).get("steps", {}) if form == "faces" else {}
-        for one, other in combinations([kernel for kernel, row in rows.items() if row["got"] == "wrong" and {*NUMBERS} <= {*row}], 2):
-            if maker(one) != maker(other) and alike_in_numbers(rows[one], rows[other]) and not any(
-                    row["got"] == "right" and alike_in_numbers(row, rows[one]) for row in before.values()):
+        for one, other in combinations([kernel for kernel, row in rows.items() if row["got"] == "wrong" and not row.get("undone") and {*NUMBERS} <= {*row}], 2):
+            if maker(one) != maker(other) and alike_in_numbers(rows[one], rows[other]):
                 yield case, one, other
 
 
@@ -256,10 +277,11 @@ def show(data, causes, reasons):
     for name, part in parts.items():
         if not two(kernels, part["same"]):
             wrong.append(f"{name}: no two kernels make the same part any more")
-        if "faces" in part and split(part["faces"], dict(by_faces=dict(forms=settle.SHOWN if part["shown"] else ""))):
-            wrong.append(f"{name}: no kernel makes it by faces, and one makes another part. Its two forms may ask for different parts")
-    wrong += [f"{case}: {one} and {other} make the same part, and it is not the answer. Somebody has to look" for case, one, other in disputed(data)]
+        if "faces" in part and split(part["faces"], part["shown"]):
+            wrong.append(f"{name}: no kernel makes it by faces, and some make another part. Somebody has to look whether its two forms ask for the same one")
+    wrong += [f"{case}: {one} and {other} make a part with the same volume, area and box, and it is not the answer. Somebody has to look" for case, one, other in disputed(data)]
     designs = {name.partition("--")[0] for name in parts}
+    lines += ["Planted mistakes were not made again. They test the judge and the test points, and no answer comes from them.", ""]
     lines += ["## Without an answer", "", f"{len(data['none'])} of {len(designs) + len(data['none'])} designs, with {sum(data['none'].values())} parts.", ""]
     lines += [f"- `{name}`: {reasons.get(name, '')}" for name in sorted(data["none"])]
     wrong += [f"{name}: it has no answer, and nothing says why" for name in sorted(data["none"]) if name not in reasons]
