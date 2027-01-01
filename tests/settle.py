@@ -392,6 +392,16 @@ class Points(unittest.TestCase):
             self.assertEqual(some, found[name][: len(some)])
         self.assertEqual(few["clearance"], settle.clearance(body, few["points"]))
         self.assertGreater(few["clearance"], 2 * settle.clearance(body, found))
+        # A step can have fewer pairs at first. Then the next point is one of a mistake, and it stays out as well.
+        real = settle.by_step
+        with tempfile.TemporaryDirectory() as folder, patch.object(settle, "by_step", lambda body, closer=1: {
+                name: some[:2] if closer == 1 else some for name, some in real(body, closer).items()}):
+            path = Path(folder) / "post.json"
+            path.write_text(json.dumps(doc))
+            kept = settle.supported(path, 0)
+        self.assertEqual({name: len(some) for name, some in kept["pairs"]["points"].items()}, {name: 4 for name in kept["points"]})
+        self.assertGreater(len(kept["points"]["post"]), 4)
+        self.assertGreater(kept["pairs"]["clearance"], 2 * kept["clearance"])
 
     def test_what_an_edit_takes_away(self):
         """The part has nothing there, so the points come from the step that is gone."""
