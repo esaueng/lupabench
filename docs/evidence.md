@@ -17,7 +17,7 @@ Nothing of a kernel is known to the tool, so a new one needs only its adapter.
 
 `run` lets every kernel make every part, before and after each edit, by steps and by faces. All are graded against the answers that are there.
 
-Then it takes each two kernels that share no code and made a part with the same volume, area and box, close to the answer at least. The judge compares the two parts with each other at the strict limits, as it does when an answer is settled. That gives a list of who agrees with whom on each part.
+Then it takes each two kernels that share no code and made a part with the same volume, area and box, close to the answer at least. The judge compares the two parts with each other at the strict limits and with the same test points as when an answer is settled. That gives a list of who agrees with whom on each part.
 
 With one kernel left out, one of these happens to an answer:
 

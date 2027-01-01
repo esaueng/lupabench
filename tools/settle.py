@@ -172,6 +172,13 @@ def clearance(body, given):
     return near
 
 
+def spread(body, history, given):
+    """The test points without those that are closer, for the comparison of two kernels, and how far these are from the surface. That one says itself how
+    fine the meshes are. With a point very close to a wall they would have to be finer than a kernel can make them."""
+    pairs = {feature["name"]: given[feature["name"]][: 2 * PAIRS] for feature in history["features"]}
+    return dict(points=pairs, clearance=clearance(body, pairs))
+
+
 # Mistakes.
 
 
@@ -269,10 +276,8 @@ def supported(path, k, first=0):
                     pass
 
     given, missed, instead = points(body, planted, farther)
-    # Without those that are closer, for the comparison of two kernels. It says itself how fine the meshes are.
-    pairs = {feature["name"]: given[feature["name"]][: 2 * PAIRS] for feature in history["features"]}
     return dict(points=given, clearance=clearance(body, given), missed=missed, planted=len(planted), impossible=impossible, instead=instead,
-                pairs=dict(points=pairs, clearance=clearance(body, pairs)))
+                pairs=spread(body, history, given))
 
 
 def together(shares):
