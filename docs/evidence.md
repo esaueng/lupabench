@@ -71,7 +71,7 @@ It prints the report, then everything that somebody still has to look at, and en
 - an answer that no two of these kernels agree on any more
 - two unrelated kernels that make another part, both with the same volume, area and box. Then the answer may be wrong. It is no complaint if one has just left out an edit by faces, by the test points of the part before it
 - a design without an answer and without a reason
-- with `--designs`, an answer that is another one than in the run, or is missing there
+- with `--designs`, an answer that is another one than in the run, or is missing there, or a part that can be made by faces and was not made that way
 
 Runs of different designs can be shown together, if they were made by the same builds of the same kernels: `show one.json other.json`.
 

@@ -229,6 +229,13 @@ class Running(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertIn("| f | 0 | 2 | 0 |", done.stdout)
             self.assertEqual(call(ROOT / "tools/evidence.py", "show", folder / "two.json", "--causes", causes, "--designs", post).returncode, 0)
+            # A part that can be made by faces was made that way too.
+            short = json.loads((folder / "two.json").read_bytes())
+            del short["parts"]["post--taller"]["faces"], short["parts"]["post--taller"]["shown"]
+            (folder / "short.json").write_text(json.dumps(short))
+            done = call(ROOT / "tools/evidence.py", "show", folder / "short.json", "--causes", causes, "--designs", post)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("post--taller: it can be made by faces, and these runs did not do that, or the other way round", done.stderr)
             # The runs are of the answers that were there.
             kept = json.loads(before)
             kept["parts"]["post"] = settle.signed(kept["parts"]["post"] | dict(clearance=0.5))

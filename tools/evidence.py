@@ -204,16 +204,20 @@ def fitted(entry):
 
 
 def strangers(data, designs):
-    """What the runs have to do with these designs: every part has the answer that it had then, and none is missing."""
+    """What the runs have to do with these designs: every part has the answer that it had then, and none is missing, by faces neither."""
     now, none = {}, set()
     for path in designs:
         if settle.kept(path).is_file():
-            now |= {name: answer["digest"] for name, answer in json.loads(settle.kept(path).read_bytes())["parts"].items()}
+            now |= json.loads(settle.kept(path).read_bytes())["parts"]
         else:
             none.add(path.stem)
-    then = {name: part["answer"] for name, part in data["parts"].items()}
-    return [f"{name}: these runs had another answer, or none" for name in sorted(now.keys() | then.keys()) if now.get(name) != then.get(name)] + [
-        f"{name}: it has an answer now, or had one then" for name in sorted(none ^ data["none"].keys())]
+    then, out = data["parts"], []
+    for name in sorted(now.keys() | then.keys()):
+        if name not in now or name not in then or now[name]["digest"] != then[name]["answer"]:
+            out.append(f"{name}: these runs had another answer, or none")
+        elif ("by_faces" in now[name]) is not ("faces" in then[name]):
+            out.append(f"{name}: it can be made by faces, and these runs did not do that, or the other way round")
+    return out + [f"{name}: it has an answer now, or had one then" for name in sorted(none ^ data["none"].keys())]
 
 
 def read_causes(path):
