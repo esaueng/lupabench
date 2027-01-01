@@ -30,6 +30,9 @@ UNTIMED = (*IMPORTS, "refusals", "larger")
 SAMPLE = dict(deepcad=1000, synthetic=1000)
 CLI = "target/release/lupabench"
 READER = "target/occt-reference"
+# Open CASCADE as the machine has it installed (tools/occt/build.sh --probes). It can say what is
+# right where no listed kernel is built.
+INSTALLED = "target/occt-kernel"
 # The parts of the speed check.
 TIMED = 100
 # No repository has it, so a job that is told to test it fails.
@@ -313,6 +316,20 @@ def keep(name, entry, source, commit):
     return kept
 
 
+def others(kernels, name, entry):
+    """What is built and can say what is right where this build fails: other kernels first, and
+    then older builds of this one, which may share its mistakes."""
+    found, mine = [], (home(name) / entry["adapter"]).read_bytes()
+    for other in (other for other in kernels if other != name):
+        try:
+            found.append(home(other) / find(kernels, other)["adapter"])
+        except ValueError:
+            pass  # A mistake in its entry is for its own run to tell.
+    found += [ROOT / INSTALLED, home(name, True) / entry["adapter"]]
+    found += sorted((ROOT / ".lupabench/.kept").glob(f"{name}-*[0-9a-f]"))
+    return [path for path in found if path.is_file() and path.read_bytes() != mine]
+
+
 def check_speed(name, entry, args):
     """Hold the speed and memory of a build to those of an older one, on a fixed sample."""
     source, against = args.source or entry["source"], args.against or entry.get("speed")
@@ -459,6 +476,7 @@ def main():
         ("build", "fetch a kernel and build its adapter"),
         ("pools", "print the chosen pools of a kernel and how each is held"),
         ("adapter", "print the path of its adapter"),
+        ("others", "print the adapters of all other kernels and older builds that are here"),
         ("place", "print where the results of the last build are"),
         ("matrix", "print which kernels have one of the pools, for a workflow"),
     ):
@@ -527,6 +545,9 @@ def main():
             build(args.kernel, entry, args.source, args.ref)
         elif args.command == "adapter":
             print((home(args.kernel, args.before) / entry["adapter"]).relative_to(ROOT))
+        elif args.command == "others":
+            for path in others(kernels, args.kernel, entry):
+                print(path.relative_to(ROOT))
         elif args.command == "place":
             print(place(args.kernel, entry, args.before))
         else:

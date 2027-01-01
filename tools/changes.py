@@ -1,8 +1,8 @@
 """What changed between two builds of one kernel, or between a build and its baseline?
 
 It lists the cases that got worse and better, groups the new failures by cause, says what
-each group has in common, and picks the smallest part of each with the command that runs it
-again. `lupabench changes` decides what is worse. This only explains it. See
+each group has in common, and cuts the smallest part of each down, with the command that runs
+it again. `lupabench changes` decides what is worse. This only explains it. See
 docs/change-report.md."""
 
 import argparse
@@ -10,11 +10,13 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
+import time
 
 from campaign import made_by
 from intelligence import read_dev
-from minimize import reducible
+from minimize import KINDS, curves, minimize
 from report import vocabulary
 from suites import encode
 
@@ -62,17 +64,6 @@ class Cases:
         if done.returncode:
             return None
         return json.loads(done.stdout)["history"]["features"], {}
-
-
-def curves(features):
-    """How many lines and arcs the sketches have."""
-    loops = (
-        loop
-        for f in features
-        for placed in f.get("profiles", ())
-        for loop in (placed["profile"]["outer"], *placed["profile"]["holes"])
-    )
-    return sum(len(loop["segments"]) for loop in loops)
 
 
 def traits(cases, key):
@@ -179,17 +170,43 @@ def again(run, cases, key, options):
     return " ".join(words)
 
 
-def smaller(run, cases, key, verdict, options):
-    """The command that cuts a pattern of holes down (tools/minimize.py)."""
-    found = cases.read(key)
-    if not found or not reducible(cases.suite, found[1].get("family"), verdict) or len(found[0]) < 2:
-        return None
+def longer(cases, key, options):
+    """The command that cuts a case down in its own time (tools/minimize.py)."""
     words = ["python3 -B tools/minimize.py --ledger", shown(options.after)]
-    words += ["--suite", shown(cases.folder), "--id", key, "--cli", shown(options.cli)]
-    words += ["--adapter", shown(options.adapter), "--output", f"target/smaller-{key}"]
-    if (run.get("experiment") or {}).get("reader_digest"):
-        words += ["--reference-adapter", shown(options.reference_adapter)]
-    return " ".join(words)
+    words += ["--corpus" if cases.suite is None else "--suite", shown(cases.folder), "--id", key]
+    words += ["--cli", shown(options.cli), "--adapter", shown(options.adapter)]
+    for other in options.other or ["ANOTHER_ADAPTER"]:
+        words += ["--other", shown(other)]
+    return " ".join([*words, "--output", f"target/smaller-{key}"])
+
+
+def cut_down(run, groups, cases, options):
+    """Cut the smallest part of each group down. The pool has one time limit, and what a group
+    leaves of its share goes to the next ones."""
+    folder = options.output / "smaller"
+    shutil.rmtree(folder, ignore_errors=True)
+    if cases.suite not in (None, *KINDS):
+        return
+    # No reader of reference files has to do with a smaller part.
+    run = run | dict(experiment={k: v for k, v in (run.get("experiment") or {}).items() if k != "reader_digest"})
+    groups = [group for group in groups if group["now"] not in ("missing", "reference-invalid")]
+    end = time.monotonic() + options.smaller
+    for k, group in enumerate(groups):
+        key, output = group["ids"][0], folder / str(k + 1)
+        group["longer"] = longer(cases, key, options)
+        if not (options.smaller and options.other):
+            continue
+        words = dict(id=key, output=output, seconds=max(1, (end - time.monotonic()) / (len(groups) - k)), jobs=4)
+        words |= dict(suite=None, corpus=None) | {"corpus" if cases.suite is None else "suite": cases.folder}
+        words |= dict(ledger=options.after, cli=options.cli, adapter=options.adapter, other=options.other)
+        try:
+            group["smaller"] = minimize(argparse.Namespace(**words))
+        except Exception as error:
+            # What is worse has to be said in any case.
+            group["smaller"] = dict(error=f"{error}" if type(error) is ValueError else f"{type(error).__name__}: {error}")
+            continue
+        if name := group["smaller"]["smaller"]:
+            group["smaller"]["again"] = again(run, Cases(output / "suite", options.cli), name, options)
 
 
 def result(change, side):
@@ -267,9 +284,9 @@ def explain(options):
                 families=dict(Counter(families(cases, keys))),
                 size=size(cases, keys[0])[:2] if cases.read(keys[0]) else None,
                 again=again(ledger["run"], cases, keys[0], options),
-                smaller=smaller(ledger["run"], cases, keys[0], changes[0]["now"], options),
             )
         )
+    cut_down(ledger["run"], report["groups"][:GROUPS], cases, options)
     return report
 
 
@@ -356,15 +373,35 @@ def described(group, working):
         lines += ["By family: " + ", ".join(f"{k} {n:,}" for k, n in ordered) + ".", ""]
     steps = ""
     if group["size"]:
-        steps = f" with {counted(group['size'][0], 'step')} and {counted(group['size'][1], 'curve')}"
+        steps = f" with {size_of(dict(zip(('steps', 'curves'), group['size'])))}"
     word = "The smallest is" if len(ids) > 1 else "It is"
     lines += [f"{word} `{ids[0]}`{steps}. Run it again:", "", "```sh", group["again"], "```", ""]
-    if group["smaller"]:
-        lines += ["It has a pattern of holes. Find the fewest that still fail:", ""]
-        lines += ["```sh", group["smaller"], "```", ""]
+    lines += cut(group)
     if len(ids) > 1:
         lines += [f"The others: {names(ids[1:])}.", ""]
     return lines
+
+
+def size_of(part):
+    return f"{counted(part['steps'], 'step')} and {counted(part['curves'], 'curve')}"
+
+
+def cut(group):
+    """What is left of the smallest part, and how to go on."""
+    found, block = group.get("smaller"), lambda command: ["", "```sh", command, "```", ""]
+    if "longer" not in group:
+        return []
+    if not found:
+        return ["Cut it down to the steps that it takes, with another kernel or an older build to say what is right:", *block(group["longer"])]
+    if "error" in found:
+        return [f"It was not cut down: {code(found['error'])}.", ""]
+    more = ["The time ran out. With more of it, there may be a smaller one:", *block(group["longer"])]
+    if not found["smaller"]:
+        return more if not found["finished"] else ["No simpler part fails like that and is right in another kernel or an older build.", ""]
+    text = f"**Cut down to {size_of(found['after'])}**, it still fails like that: {', '.join(found['steps'])}. {found['by']} makes this part right."
+    if not found["sure"]:
+        text += " The recipe checker could not check every step of it."
+    return [text, *block(found["again"]), *(more if not found["finished"] else [])]
 
 
 def main():
@@ -379,6 +416,8 @@ def main():
     p.add_argument("--name", default="", help="of the pool")
     p.add_argument("--output", type=Path, required=True, help="a folder for the whole report")
     p.add_argument("--counts-only", action="store_true", help="print no case and no cause")
+    p.add_argument("--smaller", type=float, default=0, metavar="SECONDS", help="how long to cut down the smallest part of each group, all together")
+    p.add_argument("--other", action="append", default=[], help="another kernel or an older build, which says what is right then. More than one can be named")
     options = p.parse_args()
     report = explain(options)
     options.output.mkdir(parents=True, exist_ok=True)

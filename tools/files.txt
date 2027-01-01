@@ -78,6 +78,7 @@ docs/answers.md
 docs/campaigns.md
 docs/change-report.md
 docs/compare-kernels.md
+docs/cut-down.md
 docs/design-format.md
 docs/design.md
 docs/designs.md
@@ -142,6 +143,7 @@ tests/campaigns.py
 tests/changes.py
 tests/commit_privacy.py
 tests/compare.py
+tests/cut_down.py
 tests/design.py
 tests/evidence.py
 tests/fetch.rs

@@ -242,7 +242,7 @@ class Kernels(unittest.TestCase):
 
         def run(*words, passes):
             summary.unlink(missing_ok=True)
-            done = self.call("run", "toy", "--pools", "precision", *words)
+            done = self.call("run", "toy", "--pools", "precision", *words, SMALLER="5")
             self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
             return done, summary.read_text() if summary.exists() else ""
 
@@ -251,6 +251,8 @@ class Kernels(unittest.TestCase):
         self.assertIn(f"Kernel toy at `{second}`\n", text)
         self.assertIn("**Changes** against the build before: ", text)
         self.assertIn("| match | mismatch (wrong) |", text)
+        # The older build gets these parts right, so it says what is right for a smaller one.
+        self.assertRegex(text, r"\*\*Cut down to 1 step and \d+ curves?\*\*, .* another build of toy [0-9.]+ makes this part right")
         # No case is left that both get right.
         self.assertIn("**Speed and memory.** Not measured", text)
         # Both builds can be run again. The command of the report uses the later one.
@@ -487,6 +489,26 @@ class Kernels(unittest.TestCase):
         self.fails("no kernel other in kernels.toml, only toy", "pools", "other")
         self.assertEqual(self.passes("adapter", "toy"), ".lupabench/toy/out/adapter\n")
         self.assertEqual(self.passes("adapter", "toy", "--before"), ".lupabench/toy.before/out/adapter\n")
+
+    def test_who_can_say_what_is_right(self):
+        """Other kernels first, and then older builds of the same one. A build cannot correct itself."""
+        entry = self.entry | dict(pools=dict(features="report"))
+        self.write(toy=entry, twin=entry, far=entry, wrong=entry | dict(adapter="/bin/true"))
+        here = self.root / ".lupabench"
+        mine, *found = [
+            here / "toy/out/adapter",
+            here / "twin/out/adapter",
+            self.root / "target/occt-kernel",
+            here / "toy.before/out/adapter",
+            here / ".kept/toy-0123456789ab-01234567",
+        ]
+        for k, path in enumerate([mine, *found, here / ".kept/toy-0123456789ab-01234567.part", here / ".kept/twin-0123456789ab-01234567"]):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{k}")
+        names = lambda: self.passes("others", "toy").split()
+        self.assertEqual(names(), [str(path.relative_to(self.root)) for path in found])
+        found[2].write_text(mine.read_text())
+        self.assertEqual(names(), [str(path.relative_to(self.root)) for path in (*found[:2], found[3])])
 
     def test_what_is_missing_is_said_before_anything_is_built(self):
         self.write(toy=self.entry | dict(pools=dict(synthetic="strict", zero="report")))

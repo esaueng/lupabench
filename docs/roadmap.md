@@ -75,12 +75,12 @@ points, at the old and the new centre, it failed all 200, and the right part pas
 ## Everyday use
 
 - **On every change to a kernel**, run the [quick check](quick-check.md) against the build before it. The
-  [change report](change-report.md) says what got worse, what the failures have in common, and how to run the smallest one again.
+  [change report](change-report.md) says what got worse and what the failures have in common, and [cuts the smallest one down](cut-down.md).
 - **Compare a kernel with itself.** Hold it to a [baseline](kernels.md#refresh-a-baseline) that changes only in a reviewed change. A
   case that gets worse needs a reason there. Refresh the baseline when cases improve, or they can fall back unnoticed.
 - **Keep the grades beside the baseline.** A part that its kernel calls invalid and a wrong part that it calls valid
   are both a `mismatch`. When the first turns into the second, that is a new wrong answer, and the check fails.
-- **Every bug found anywhere becomes an original case first**, cut down to its smallest form. It then stays as a
+- **Every bug found anywhere becomes an original case first**, [cut down](cut-down.md) to the steps that it takes. It then stays as a
   guard. Never copy a third-party file.
 - **An adapter never treats a benchmark case differently** from any other part.
 - **A score names three versions:** the set, the judge and the kernel build. Compare scores only when the first

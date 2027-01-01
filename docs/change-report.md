@@ -10,7 +10,7 @@ It builds both, runs the same pools with each, and answers four questions in thi
 
 1. Which cases got worse, and which got better?
 2. What do the new failures have in common?
-3. What is the smallest part that still fails, and how is it run again?
+3. What is the smallest part that still fails, which of its steps does it take, and how is it run again?
 4. Is it slower, or does it need more memory?
 
 Without `--against` the same report compares a build with the baselines in its [entry](kernels.md#how-a-pool-is-held). A baseline holds no times, so only two builds answer the fourth question.
@@ -57,8 +57,15 @@ This is the part about one pool, slightly shortened. The kernel and all numbers 
 > ```sh
 > target/release/lupabench case --suite cache/features --id precision-slot-1-00000012-0-0 --adapter .lupabench/mykernel/target/release/mykernel-adapter --build 0123456789ab
 > ```
+>
+> **Cut down to 2 steps and 6 curves**, it still fails like that: new extrude, cut extrude. otherkernel 1.2 makes this part right.
+>
+> ```sh
+> target/release/lupabench case --suite results/mykernel/0123456789ab-01234567/features/changes/smaller/1/suite --id precision-slot-1-00000012-0-0-smaller --adapter .lupabench/mykernel/target/release/mykernel-adapter --build 0123456789ab
+> ```
 
-So all the new failures are slots, one check of the kernel rejects them, and 100 other slots still work. The speed did not change:
+So all the new failures are slots, one check of the kernel rejects them, and 100 other slots still work. Six lines and arcs are enough to show
+it. The speed did not change:
 
 > | | Before | Now | Change | Range | |
 > |---|---:|---:|---:|---:|---|
@@ -73,8 +80,11 @@ So all the new failures are slots, one check of the kernel rejects them, and 100
 - **In common** is what at least nine in ten failures of a group share: the family, a kind of step, a place far from the origin, a
   range of sizes. A trait is only listed when it rules out at least half of the working cases that the traits above it left.
   It is a hint and not a proof. The report says so when nothing sets the failures apart.
-- **The smallest** has the fewest steps, and then the fewest lines and arcs. If it is a generated plate, tube or flange with a
-  pattern of holes, and wrong or refused, a second command [cuts the pattern down](suites.md#intelligence) to the fewest holes that still fail.
+- **The smallest** has the fewest steps, and then the fewest lines and arcs.
+- **Cut down** is the same part with all taken out that the failure does not need ([how](cut-down.md)). Another kernel or an older build has
+  to make it right, so build one that you trust first: `tools/kernel.py build OTHER`. All that is built under `.lupabench` takes part,
+  and `--against` brings its own older build. The report says so when a part could not be cut down, or when the time ran out. Each
+  pool has two minutes for it. `SMALLER=600` before the command gives it ten, and `SMALLER=0` leaves it out.
 - **Run it again** repeats one case on the later build. `--build` names that build, and
   `--reference-build` the reader of the reference files, so the command stops when another program has taken its place. For the build before, use the adapter in `.lupabench/KERNEL.before` and leave `--build` out. Add `--output DIR` to keep
   the request and the answer, for a debugger for example.
@@ -95,7 +105,7 @@ The parts of the command also work alone, on two ledgers or on a ledger and a ba
 ```sh
 "$cli" changes --before results/a/ledger.json --after results/b/ledger.json   # JSON, one entry for each change
 python3 -B tools/changes.py --cli "$cli" --before results/a/ledger.json --after results/b/ledger.json \
-  --cases cache/features --adapter "$ADAPTER" --output results/changes
+  --cases cache/features --adapter "$ADAPTER" --other "$ANOTHER_ADAPTER" --smaller 120 --output results/changes
 python3 -B tools/speed.py --cli "$cli" --before "$OLD_ADAPTER" --after "$ADAPTER" \
   --pool features cache/features results/a/ledger.json results/b/ledger.json --output results/speed
 ```

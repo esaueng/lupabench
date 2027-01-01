@@ -135,6 +135,7 @@ same check before a push leaves your machine, and says how to switch that on.
 | `docs/compare-kernels.md` | Several kernels on the same cases: results, speed, and where they differ |
 | `docs/webassembly.md` | A kernel in Node, Chrome and Firefox: other verdicts than on the desktop, times, memory and file size |
 | `docs/change-report.md` | What changed between two builds: cases, causes, the command to run a failure again, and speed |
+| `docs/cut-down.md` | How a failing part is cut down to the few steps that its failure takes |
 | `docs/larger-parts.md` | Plates with up to 1,000 holes and shafts with up to 30: how a kernel's time and memory grow |
 | `docs/speed-and-memory.md` | When a build counts as slower or as needing more memory, and how sure that is |
 | `docs/quick-check.md` | The quick check: what is in it, what it misses and how long it takes |
