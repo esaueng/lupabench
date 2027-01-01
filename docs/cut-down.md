@@ -29,9 +29,10 @@ In this order, and again from the start until nothing gets any further:
 
 Two things have to hold.
 
-**The kernel still fails in the same way.** A refusal has to be one of the same stage with the same words, without the numbers. A part
-that fails a check of the kernel has to fail the same check. A wrong part has to stay wrong, and not only close. If it had too much
-material, it may not have too little. A crash stays a crash, and a request that ran out of time has to run out of time again.
+**The kernel still fails in the same way**, and the judge says so. A refusal has to be one of the same stage with the same words, without
+the numbers. A part that fails a check of the kernel has to fail the same check. A wrong part has to stay wrong, and not only close, with the
+fault in the same place: the shape, the mesh, or a number that the kernel gives. If it had too much material, it may not have too little. A
+crash stays a crash, and a request that ran out of time has to run out of time again. Before anything else, the whole case has to fail again as it did.
 
 **Somebody else makes the part right.** Otherwise the part may be one that nobody can make. So the tool needs another kernel, or an older
 build of the same one. `--other` can be given more than once, and the first that makes the part counts. What it makes has to pass the same
@@ -58,9 +59,11 @@ about each one.
 
 - It takes a case that is one history with an answer: the generated pools, designs, and DeepCAD files. Jobs, requests
   that must be refused, and STEP files stay as they are.
-- A part with an edit by faces also keeps the history that makes the edited part without it. A change that fits only one of the two is
-  not tried.
-- It stops after `--seconds`, 600 unless you say otherwise, with what it has by then. No single part may take a kernel longer than a tenth of that, or twice
-  as long as the whole part took. If the failure is that the kernel takes too long, each part needs the whole limit, and few are tried.
+- A part with an edit by faces also keeps the history that makes the edited part without it. Each change is made in both, and the other
+  kernel has to make the same part of both. The edit itself stays, or goes as a whole.
+- It stops after `--seconds`, 600 unless you say otherwise, with what it has by then. No single part may take a kernel longer than a tenth of
+  that, or twice as long as the whole part took.
+- If the failure is that the kernel takes too long, each part needs its whole time limit, so few are tried. With less time than four
+  such limits it does not start.
 - **What is made from a dataset stays under the rules of the dataset.** A part that was cut down from a DeepCAD file is not an original
   one. Never commit it ([data rules](design.md)).

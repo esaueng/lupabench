@@ -456,8 +456,18 @@ class Changes(Runs):
         self.assertNotIn("minimize", self.report(self.good, bad, "--counts-only")[1])
         # Whatever goes wrong there, the report still says what is worse.
         found, text = self.report(self.good, bad, "--other", "/bin/true", "--smaller", "9")
-        self.assertIn("It was not cut down: `/bin/true is not an adapter`.", text)
+        self.assertIn("It was not cut down: `/bin/true: not an adapter`.", text)
         self.assertIn("1 worse", text)
+        # Somebody who never answers takes the time of the pool, and not that of each group.
+        worse = self.run_with("worse", c0="refuse", c1="wrong", c2="crash", c3="invalid", c4="refuse for another reason")
+        mute = self.root / "mute"
+        mute.write_text("#!/bin/sh\nsleep 300\n")
+        mute.chmod(0o700)
+        start = time.monotonic()
+        found, text = self.report(self.good, worse, "--other", mute, "--smaller", "3")
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertEqual(len(found["groups"]), 5)
+        self.assertIn("5 worse", text)
         # No other kernel makes any of it.
         found, text = self.report(self.good, bad, "--other", self.adapter("none", c0="crash"), "--smaller", "20")
         self.assertIn("No simpler part fails like that and is right in another kernel", text)
@@ -482,6 +492,22 @@ class Changes(Runs):
         self.assertTrue(found["groups"][0]["size"])
         row = json.loads(subprocess.check_output(["bash", "-c", found["groups"][0]["again"]]))
         self.assertEqual(row["id"], found["groups"][0]["ids"][0])
+        # How small a part of it gets is told, and what is in it stays in the folder. An error can have some of it too.
+        bad = self.root / "bad"
+        bad.write_text(f"#!/bin/sh\nLUPABENCH_TOY_SKEW=0.5 exec {TOY}\n")
+        bad.chmod(0o700)
+        ledgers[1] = self.root / "bad-run/ledger.json"
+        command = [CLI, "run", "--corpus", self.suite, "--adapter", bad, "--output", ledgers[1].parent]
+        subprocess.run(command, check=True, capture_output=True)
+        found, text = self.report(*ledgers, "--other", TOY, "--smaller", "20", adapter=bad)
+        self.assertEqual(found["groups"][0]["smaller"]["steps"], ["new extrude"])
+        self.assertRegex(text, r"\*\*Cut down to 1 step and \d curves\*\*, it still fails like that\. It is right in another build of toy")
+        self.assertNotIn("extrude,", text)
+        self.assertNotIn(": new extrude", text)
+        found, text = self.report(*ledgers, "--other", "/bin/true", "--smaller", "20", adapter=bad)
+        self.assertIn("/bin/true", found["groups"][0]["smaller"]["error"])
+        self.assertIn("It was not cut down.\n", text)
+        self.assertNotIn("/bin/true", text)
 
         # A run of one case says nothing about the others.
         command = [CLI, "run", "--corpus", self.suite, "--adapter", TOY, "--count", "1"]

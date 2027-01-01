@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -31,6 +32,8 @@ ADAPTER = """#!{python}
 import json, os, subprocess, sys, time
 asked = json.load(sys.stdin)
 f = asked.get("history", dict(features=[])).get("features", [])
+curves = sum(len(r["profile"]["outer"]["segments"]) for x in f for r in x.get("profiles", []))
+judge = open(f"/proc/{{os.getppid()}}/comm").read().strip() == "lupabench"
 types = [x["type"] for x in f]
 does = {does!r} if f and ({when}) else ""
 if does == "crash":
@@ -39,7 +42,7 @@ if does == "hang":
     # With a helper that would outlive it.
     subprocess.run(["sh", "-c", "sleep 300; echo " + sys.argv[0]])
 if does == "refuse":
-    reason = f"face {{len(f)}} has no {{len(f) / 3}} room"
+    reason = {reason!r} or f"face {{len(f)}} has no {{len(f) / 3}} room"
     print(json.dumps(dict(protocol="lupabench/1", status="refused", stage="boolean:cut", reason=reason, by="kernel")))
     sys.exit()
 if does.startswith("without "):
@@ -84,6 +87,9 @@ class Ways(unittest.TestCase):
         self.assertNotEqual(wrong("volume", 120), wrong("volume", 80))
         self.assertNotEqual(wrong("area", 100), wrong("volume", 80))
         self.assertNotEqual(wrong("volume", 120), way(row("mismatch", "volume", grade="close", result=dict(volume=120)), 100))
+        # A wrong number of the kernel is not a wrong shape.
+        faults = {fault: way(row("mismatch", "volume", grade="wrong", fault=fault, result=dict(volume=120)), 100) for fault in ("shape", "number", "mesh")}
+        self.assertEqual(len({*faults.values()}), 3)
         # A right part with the grade of a wrong one fails all the same.
         self.assertTrue(way(row("match", "probes", grade="wrong")))
 
@@ -100,10 +106,25 @@ class Ways(unittest.TestCase):
         self.assertIsNone(minimize.without(features, ["base"]))
         more = [features[0], dict(type="extrude", name="pad", operation="join"), cut]
         self.assertEqual([x["operation"] for x in minimize.without(more, ["base"])], ["new", "cut"])
-        # An edit by faces and the part that it has to come to get smaller together.
-        move = dict(type="move_faces", name="move")
-        for direct, rebuilt in minimize.fewer_steps((history(*more, move), history(*more))):
-            self.assertEqual([x for x in direct["features"] if x["name"] != "move"], rebuilt["features"])
+
+    def test_an_edit_by_faces_goes_as_a_whole(self):
+        """A short move is hard to see. Without it in one of the two histories, the other would still have it."""
+        low, high = prism([0, 0], [10, 0], [10, 10], [0, 10], top=10), prism([0, 0], [10, 0], [10, 10], [0, 10], top=10.0001)
+        hole, slot = (dict(type="extrude", name=name, operation="cut") for name in ("hole", "slot"))
+        move = dict(type="move_faces", name="move", by=[0, 0, 0.0001])
+        part = (history(low, hole, slot, move), history(high, hole, slot))
+        after, before, *others = minimize.fewer_steps(part)
+        self.assertEqual((after, before), ((part[1],), (history(low, hole, slot),)))
+        self.assertTrue(others)
+        for direct, rebuilt in others:
+            self.assertEqual((direct["features"][0], direct["features"][-1], rebuilt["features"][0]), (low, move, high))
+            self.assertEqual(direct["features"][1:-1], rebuilt["features"][1:])
+        # Whoever says what is right has to make the same part of both.
+        kernel, high = minimize.Kernel("none", 1), 10.0001
+        size = lambda top: dict(valid=True, volume=100 * top, area=200 + 40 * top, bbox=dict(min=[0, 0, 0], max=[10, 10, top]))
+        for direct, same in ((high, True), (high + 1e-9, True), (10, False)):
+            with patch.object(kernel, "make", lambda one: size(direct if one is part[0] else high)):
+                self.assertEqual(kernel.both(part), size(direct) if same else None)
 
     def test_outlines_stay_sound(self):
         arc = dict(type="arc", start=[20, 0], end=[20, 20], center=[20, 10], radius=10, ccw=True)
@@ -172,9 +193,9 @@ class Runs(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root, self.real = Path(temp.name), TOY
 
-    def adapter(self, does, when="True", name="adapter"):
+    def adapter(self, does, when="True", name="adapter", reason=""):
         path = self.root / name
-        path.write_text(ADAPTER.format(python=sys.executable, does=does, when=when, real=str(self.real)))
+        path.write_text(ADAPTER.format(python=sys.executable, does=does, when=when, reason=reason, real=str(self.real)))
         path.chmod(0o700)
         return path
 
@@ -191,10 +212,13 @@ class Runs(unittest.TestCase):
         suites.write_suite(self.root / "suite", "precision", "fixture", "Apache-2.0", records)
         return [key for key, _ in records]
 
-    def ledger(self, adapter, name="run"):
-        command = [CLI, "run", "--suite", self.root / "suite", "--adapter", adapter, "--timeout-ms", "1000", "--output", self.root / name]
-        subprocess.run(command, check=True, capture_output=True)
-        return self.root / name / "ledger.json"
+    def ledger(self, adapter):
+        """What `lupabench run` says about the suite with this adapter. It is asked once."""
+        folder = self.root / f"{adapter.name}-run"
+        if not folder.exists():
+            command = [CLI, "run", "--suite", self.root / "suite", "--adapter", adapter, "--timeout-ms", "1000", "--output", folder]
+            subprocess.run(command, check=True, capture_output=True)
+        return folder / "ledger.json"
 
     def cut(self, key, adapter, *others, seconds=40, ledger=None, name="smaller"):
         command = [sys.executable, "-B", ROOT / "tools/minimize.py", "--ledger", ledger or self.ledger(adapter), "--suite", self.root / "suite"]
@@ -253,7 +277,7 @@ class Toy(Runs):
         for does, failure in dict(crash="crash", hang="timeout", invalid="invalid: invalid-result: edge # crosses edge #").items():
             with self.subTest(does):
                 adapter = self.adapter(does, name=does)
-                ledger = self.ledger(adapter, f"run-{does}")
+                ledger = self.ledger(adapter)
                 # Each part takes the kernel that hangs its whole limit.
                 report, _ = self.found(self.key, adapter, TOY, ledger=ledger, name=f"smaller-{does}", seconds=10 if does == "hang" else 40)
                 self.assertEqual(report["failure"].split(" (")[0][: len(failure)], failure)
@@ -265,17 +289,25 @@ class Toy(Runs):
         report, _ = self.found(self.key, adapter, hangs, TOY, seconds=20)
         self.assertEqual(report["after"]["curves"], 3)
         self.assertLess(report["seconds"], 30)
+        # One that does not even say who it is takes no part. Each part of the other one takes its whole limit, if that is the failure.
+        mute = self.root / "mute"
+        mute.write_text("#!/bin/sh\nsleep 300\n")
+        mute.chmod(0o700)
+        report, _ = self.found(self.key, adapter, mute, TOY, seconds=20, name="with-a-mute")
+        self.assertEqual(report["after"]["curves"], 3)
+        slow = self.adapter("hang", name="slow")
+        self.assertIn("needs --seconds 4 at least", self.cut(self.key, slow, TOY, seconds=3, name="slow-smaller").stderr)
 
     def test_it_says_why_it_cannot_cut_down(self):
         adapter = self.adapter("refuse")
         ledger = self.ledger(adapter)
-        good = self.ledger(TOY, "good")
+        good = self.ledger(TOY)
         for args, more, why in (
             ((self.key, adapter), {}, "another kernel or an older build"),
             ((self.key, TOY, TOY), dict(ledger=ledger), "not the one that made the ledger"),
             ((self.key, TOY, TOY), dict(ledger=good), "does not fail in this ledger"),
             (("part", adapter, TOY), {}, "does not fail in this ledger"),
-            ((self.key, adapter, "/bin/true"), {}, "is not an adapter"),
+            ((self.key, adapter, "/bin/true"), {}, "/bin/true: not an adapter"),
         ):
             with self.subTest(why):
                 done = self.cut(*args, **dict(ledger=ledger) | more)
@@ -289,9 +321,29 @@ class Toy(Runs):
         # A kernel that fails only the first time. The ledger says one thing, and the same build another.
         once = self.root / "once"
         adapter = self.adapter("refuse", f"not os.path.exists({str(once)!r})", name="fickle")
-        ledger = self.ledger(adapter, "fickle-run")
+        ledger = self.ledger(adapter)
         once.write_text("")
         self.assertIn("the failure did not come back", self.cut(self.key, adapter, TOY, ledger=ledger, name="fickle-smaller").stderr)
+
+    def test_the_whole_part_has_to_fail_as_it_did(self):
+        """A kernel that refuses it for another reason now has another failure, and that is not the one to look for."""
+        once = self.root / "once"
+        adapter = self.adapter("refuse", reason="invalid wire")
+        adapter.write_text(adapter.read_text().replace("'invalid wire'", f"('invalid radius' if os.path.exists({str(once)!r}) else 'invalid wire')"))
+        ledger = self.ledger(adapter)
+        self.assertEqual(self.found(self.key, adapter, TOY, ledger=ledger, name="same")[0]["failure"], "refused: boolean:cut: invalid wire")
+        once.write_text("")
+        done = self.cut(self.key, adapter, TOY, ledger=ledger)
+        self.assertIn("it was refused: boolean:cut: invalid wire, and now there is refused: boolean:cut: invalid radius", done.stderr)
+
+    def test_the_judge_has_the_last_word(self):
+        """It asks for a mesh of another fineness than the reducer. A kernel may refuse the one and make the other."""
+        report, smaller = self.found(self.key, self.adapter("refuse", "curves == 5 or not judge"), TOY)
+        self.assertEqual(report["before"]["curves"], 5)
+        self.assertEqual(report["after"]["curves"], 5)
+        # And the other way round: here only the judge sees the failure.
+        report, smaller = self.found(self.key, self.adapter("refuse", "judge", name="judged"), TOY, name="judged-smaller")
+        self.assertEqual(report["after"]["curves"], 3)
 
     def test_a_changed_case_and_a_held_out_one(self):
         adapter = self.adapter("refuse")
@@ -356,8 +408,8 @@ class Kernel(Runs):
             dimensions=dict(high=dict(value=10.3, min=5, max=20)),
             steps=[
                 step("plate", "new", box(-40.7, -25.2, 40.7, 25.2), 0, "high"),
-                step("boss", "join", ring(-22, 0, 16.4), "high - 1", 18.6, "plate"),
-                step("pad", "join", box(15, -8, 31, 8), "high - 1", 15.5, "plate"),
+                step("boss", "join", ring(-22, 0, 16.4), 4, 18.6, "plate"),
+                step("pad", "join", box(15, -8, 31, 8), 4, 15.5, "plate"),
                 step("hole", "cut", ring(-30, 18, 4.2), -1, 30, "plate"),
                 dict(id="row", type="linear_pattern", of=["hole"], along=[dict(step=[15, 0, 0], count=5)]),
                 step("slot", "cut", box(0, -18, 12.5, -12), -1, 30, "plate"),
@@ -376,6 +428,21 @@ class Kernel(Runs):
         self.assertTrue(report["finished"])
         self.assertEqual(report["steps"], ["new extrude", "join extrude", "cut extrude", "linear_pattern"])
         self.assertEqual(smaller["history"]["features"][-1]["along"][0]["count"], 2)
+
+    def test_an_edit_by_faces(self):
+        """The top goes up by less than anybody sees. The edit stays as it is, or goes from both histories."""
+        up = lambda size: self.design["dimensions"]["high"].update(value=size) or self.part()["features"]
+        low, high = up(10.3), up(10.3001)
+        move = dict(type="move_faces", name="move", by=[0, 0, 0.0001], faces=[dict(type="through", point=[-39, 24, 10.3])])
+        [key] = self.suite([history(*low, move), history(*high)])
+        report, smaller = self.found(key, self.adapter("refuse", "'move_faces' in types"), self.real, name="with")
+        self.assertEqual(report["steps"][-1], "move_faces")
+        self.assertEqual(len(smaller["rebuilt"]["features"]), report["after"]["steps"] - 1)
+        made = [minimize.Kernel(self.real, 60).make(smaller[name]) for name in ("history", "rebuilt")]
+        self.assertTrue(minimize.settle.close(*made))
+        report, smaller = self.found(key, self.adapter("refuse", name="all"), self.real, name="without")
+        self.assertEqual(report["after"]["steps"], 1)
+        self.assertNotIn("rebuilt", smaller)
 
     def test_a_step_that_is_left_out_without_a_word(self):
         fillet = dict(type="fillet", name="round", radius=3.3, edges=[dict(type="through", point=[40.7, 25.2, 5])])

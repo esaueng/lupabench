@@ -252,7 +252,7 @@ class Kernels(unittest.TestCase):
         self.assertIn("**Changes** against the build before: ", text)
         self.assertIn("| match | mismatch (wrong) |", text)
         # The older build gets these parts right, so it says what is right for a smaller one.
-        self.assertRegex(text, r"\*\*Cut down to 1 step and \d+ curves?\*\*, .* another build of toy [0-9.]+ makes this part right")
+        self.assertRegex(text, r"\*\*Cut down to 1 step and \d+ curves?\*\*, .* It is right in another build of toy [0-9.]+\.")
         # No case is left that both get right.
         self.assertIn("**Speed and memory.** Not measured", text)
         # Both builds can be run again. The command of the report uses the later one.

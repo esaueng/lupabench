@@ -32,13 +32,14 @@ from intelligence import holdout, read_dev
 import landmarks
 import recipe
 import settle
+from steps import DIRECT
 from suites import encode, write_suite
 
 FORMAT = "lupabench.reduction/1"
 # The suites whose cases are one history with an answer.
 KINDS = ("precision", "synthetic")
 NUMBERS = ("volume", "area", "bbox")
-# What can be wrong with a shape. Which of these tells depends on the part, so they count as one.
+# What tells that a part is wrong. Which of these does depends on the part, so they count as one.
 SHAPE = ("volume", "area", "surface", "probes", "material witness", "bbox", "topology counts differ")
 # How a kernel fails that returns no part.
 NO_PART = ("refused", "unsupported-feature", "crash", "timeout")
@@ -64,7 +65,8 @@ def masked(text):
 
 
 def failure(row, volume=None):
-    """In what way a case fails, or None if it does not. Of a part that is only wrong it also says whether there is too much or too little of it."""
+    """In what way a case fails, or None if it does not. Of a part that is only wrong it says where the fault is, in the shape, in a number of the kernel or in
+    the mesh, and whether there is too much or too little of it."""
     verdict, cause, grade = row["verdict"], row.get("cause") or "", row.get("grade")
     if verdict in ("refused", "crash"):
         return verdict, masked(cause), masked(row.get("reason"))
@@ -75,12 +77,12 @@ def failure(row, volume=None):
     if verdict in ("match", "match-loose") and grade in (None, "right"):
         return None
     head = cause.split(":")[0]
-    if head not in SHAPE:
+    if head and head not in SHAPE:
         return grade or verdict, masked(cause), masked(row.get("reason"))
-    there = (row.get("result") or {}).get("volume")
+    there, fault = (row.get("result") or {}).get("volume"), row.get("fault") or "shape"
     if there is None or volume is None or math.isclose(there, volume, rel_tol=settle.STRICT):
-        return grade or verdict, "shape", ""
-    return grade or verdict, "shape", "too much" if there > volume else "too little"
+        return grade or verdict, fault, ""
+    return grade or verdict, fault, "too much" if there > volume else "too little"
 
 
 def said(way):
@@ -114,7 +116,7 @@ class Kernel:
             return dict(status="crash")
 
     def make(self, history):
-        """A part with its numbers, or how it fails, as `failure` has it."""
+        """A part with its numbers, or how it fails in words of its own."""
         size = max(lengths(history["features"]), default=1.0)
         answer = self.ask(dict(op="replay", id=history["id"], history=history, options=dict(deflection=FINENESS * size, mesh=True)))
         status, reason = answer.get("status"), masked(answer.get("reason"))
@@ -126,11 +128,20 @@ class Kernel:
             return "unsupported-feature", f"kernel: {masked(answer.get('feature'))}", ""
         return ("timeout",) if status == "timeout" else ("crash", status or "", reason)
 
+    def both(self, part):
+        """The part, or None if the kernel does not make it. An edit by faces has to come to the same as the steps without it."""
+        found = None
+        for history in reversed(part):
+            body = self.make(history)
+            if type(body) is not dict or not body["valid"] or found and not settle.close(found, body):
+                return None
+            found = body
+        return found
+
     def name(self):
+        """Who it is, or None if it does not say."""
         hello = self.ask(dict(op="hello"))
-        if hello.get("status") != "hello":
-            raise ValueError(f"{self.command} is not an adapter")
-        return f"{hello['kernel']} {hello['version']}"
+        return f"{hello['kernel']} {hello['version']}" if hello.get("status") == "hello" else None
 
 
 # What the recipe says.
@@ -169,7 +180,7 @@ def told(history, seconds=PATIENCE):
         signal.setitimer(signal.ITIMER_REAL, 0)
 
 
-# Simpler parts. A part is its history. One that ends with an edit by faces also has the history that makes the edited part without it.
+# Simpler parts. A part is its history. One with an edit by faces also has the history that makes the edited part without it, and every change is made in both.
 
 
 def without(features, gone):
@@ -199,8 +210,11 @@ def runs(count):
 
 
 def fewer_steps(part):
-    """First as far as some step and no further, and then without some in between."""
-    names = [feature["name"] for feature in part[0]["features"]]
+    """First as far as some step and no further, and then without some in between. An edit by faces goes as a whole, and leaves the part after it or before it."""
+    if len(part) > 1:
+        yield (part[1],)
+        yield (part[0] | dict(features=[feature for feature in part[0]["features"] if feature["type"] not in DIRECT]),)
+    names = [feature["name"] for feature in part[0]["features"] if len(part) == 1 or feature["type"] not in DIRECT]
     for gone in itertools.chain((names[k:] for k in range(1, len(names))), (names[a:b] for a, b in runs(len(names)))):
         left = [without(history["features"], gone) for history in part]
         if all(left):
@@ -392,28 +406,40 @@ def case(history, expected, **more):
 class Search:
     """The smallest part so far, and how many others were tried."""
 
-    def __init__(self, options, part, way, limits, work, end, threads, recipes):
-        self.options, self.part, self.way, self.limits, self.work, self.end = options, part, way, limits, Path(work), end
+    def __init__(self, options, part, limits, work, end, threads, recipes):
+        self.options, self.part, self.limits, self.work, self.end = options, part, limits, Path(work), end
         self.threads, self.recipes = threads, recipes
-        self.kernel, *others = (Kernel(command, limits["timeout"] / 1000) for command in (options.adapter, *options.other))
+        # No single request may take all the time. What the whole part takes, a smaller one may take twice (`begin`).
+        seconds = min(limits["timeout"] / 1000, max(SHORTEST, options.seconds))
+        self.kernel, *others = (Kernel(command, seconds) for command in (options.adapter, *options.other))
         mine = self.kernel.name()
-        self.others = [(f"another build of {name}" if (name := other.name()) == mine else name, other) for other in others]
+        self.others = [(f"another build of {name}" if name == mine else name, other) for other in others if (name := other.name())]
+        if not self.others:
+            raise ValueError(f"{' and '.join(other.command for other in others)}: not an adapter")
         self.found, self.seen, self.tries, self.count = None, set(), Counter(), itertools.count()
+        # How the kernel fails, as the judge has it and in its own words.
+        self.way = self.words = None
         # The recipe checker needs seconds for a large part. So the kernels alone cut it down first, and it looks at what is left. They can do that if
         # the numbers show the failure. `trail` has the parts from before each change.
-        self.quick, self.trail = way[0] in NO_PART or way[1:2] == ("shape",), []
+        self.quick, self.trail = False, []
 
-    def hurry(self, seconds):
-        """No single part may take all the time. If that is the failure, the kernel needs its whole limit."""
+    def begin(self, way, words, took):
+        """It fails this way, and so long the kernel took to say so."""
+        self.way, self.words = way, words if type(words) is tuple else None
+        self.quick = bool(self.words) if way[0] in NO_PART else way[1] in ("shape", "number")
         for kernel in (self.kernel, *(other for _, other in self.others)):
-            if kernel is not self.kernel or self.way[0] != "timeout":
-                kernel.seconds = min(kernel.seconds, max(SHORTEST, seconds))
+            # If the failure is that it takes too long, the kernel needs its whole limit.
+            if kernel is not self.kernel or way[0] != "timeout":
+                kernel.seconds = min(kernel.seconds, max(SHORTEST, self.options.seconds / 10, 2 * took))
 
     def judged(self, kernel, history, expected):
         """The row of one case."""
         folder = self.work / f"case-{next(self.count)}"
         write_suite(folder, "precision", "smaller", "Apache-2.0", [(history["id"], case(history, expected))])
-        words = [self.options.cli, "case", "--suite", folder, "--id", history["id"], "--adapter", kernel.command]
+        return self.row(kernel, "--suite", folder, history["id"])
+
+    def row(self, kernel, where, folder, key):
+        words = [self.options.cli, "case", where, folder, "--id", key, "--adapter", kernel.command]
         words += ["--timeout-ms", str(round(kernel.seconds * 1000)), "--deflection", self.limits["deflection"]]
         done = subprocess.run(words, capture_output=True, text=True)
         if done.returncode:
@@ -422,12 +448,11 @@ class Search:
 
     def answered(self, part):
         """The answer for a part, or why there is none. Another kernel has to make it, and the test points of the recipe have to agree."""
-        points = None
+        points, patience = None, min(PATIENCE, max(SHORTEST, self.options.seconds / 4))
         for name, other in self.others:
-            body = other.make(part[0])
-            if type(body) is not dict or not body["valid"]:
+            if not (body := other.both(part)):
                 continue
-            if points is None and (points := self.recipes.submit(told, part[-1]).result()) is None:
+            if points is None and (points := self.recipes.submit(told, part[-1], patience).result()) is None:
                 return "without test points"
             if type(points) is str:
                 return "impossible"
@@ -445,15 +470,17 @@ class Search:
         if time.monotonic() > self.end and not last:
             return "too late"
         made = self.kernel.make(part[0])
-        if self.way[0] in NO_PART and made != self.way or self.way[0] not in NO_PART and type(made) is not dict:
+        # A kernel can fail for the judge alone, which asks for a mesh of another fineness. Then only the judge can tell.
+        if self.words and made != self.words or self.way[0] not in NO_PART and type(made) is not dict:
             return "another failure or none"
         if self.quick:
-            body = next((body for _, other in self.others if type(body := other.make(part[0])) is dict and body["valid"]), None)
+            # One history is enough here. What is left at the end has to be the same by both.
+            body = next((body for _, other in self.others if (body := other.both(part[:1]))), None)
             if not body:
                 return "right in no other kernel"
             return "another failure or none" if type(made) is dict and settle.close(made, body) else dict(part=part)
         found = self.answered(part)
-        if type(found) is dict and self.way[0] not in NO_PART and self.fails(part, found["expected"]) != self.way:
+        if type(found) is dict and self.fails(part, found["expected"]) != self.way:
             return "another failure or none"
         return found
 
@@ -560,34 +587,40 @@ def minimize(options):
     if not made_by(options.adapter, ledger["run"].get("build")):
         raise ValueError("the adapter is not the one that made the ledger")
     limits = dict(timeout=spec.get("timeout_ms", 60_000), deflection=str(spec.get("deflection", FINENESS)))
+    if way[0] == "timeout" and (least := limits["timeout"] / 1000 * 4) > options.seconds:
+        raise ValueError(f"each part takes the kernel its whole time limit, so this needs --seconds {least:g} at least")
     histories, expected, (source, license_id) = read(options, spec)
     name = called(options.id)
     whole = tuple(own_names(history) | dict(id=name) for history in histories)
     options.output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(dir=options.output) as work, helpers(options.jobs) as recipes, ThreadPoolExecutor(options.jobs) as threads:
-        search = Search(options, whole, way, limits, work, started + options.seconds, threads, recipes)
+        search = Search(options, whole, limits, work, started + options.seconds, threads, recipes)
         began = time.monotonic()
-        if way[0] in NO_PART:
-            again = search.kernel.make(whole[0])
+        # First the case as it is. It has to fail as it did, to the word.
+        if expected:
+            way, again = failure(row, expected["volume"]), search.fails([history | dict(id=options.id) for history in histories], expected)
         else:
+            again = failure(search.row(search.kernel, "--corpus", options.corpus, options.id))
+        if again != way:
+            raise ValueError(f"the failure did not come back: it was {said(way)}, and now there is {said(again)}")
+        took = time.monotonic() - began
+        if not expected and way[0] not in NO_PART:
             # A dataset has only a box, so another kernel has to say what is right.
-            found = dict(expected=expected) if expected else search.answered(whole)
-            if type(found) is str:
+            if type(found := search.answered(whole)) is str:
                 raise ValueError(f"nothing says what is right: the whole part is {found}")
             again = search.fails(whole, found["expected"])
-        # The first word is the verdict or the grade, and a dataset has no grades. The others can be told in more than one way.
-        if type(again) is not tuple or again[0] != way[0] and (way[0] != "mismatch" or again[0] in NO_PART):
-            raise ValueError(f"the failure did not come back: it was {said(way)}, and now there is {said(again)}")
-        search.way = again
-        search.hurry(max(options.seconds / 10, 2 * (time.monotonic() - began)))
+            if again is None or again[1:2] != way[1:2]:
+                raise ValueError(f"against {found['by']} the whole part fails in another way: {said(again)}")
+        search.begin(again, search.kernel.make(whole[0]), took)
         finished = search.run()
     out = dict(format=FORMAT, id=options.id, ledger=stamp, failure=said(again), tries=dict(search.tries), seconds=round(time.monotonic() - started))
     out |= {word: dict(steps=len(part[0]["features"]), curves=curves(part[0]["features"])) for word, part in (("before", whole), ("after", search.part))}
     out |= dict(finished=finished, smaller=None)
     if found := search.found:
-        record = case(found["part"][0], found["expected"], **(dict(rebuilt=found["part"][1]) if len(whole) > 1 else {}))
+        history, *rebuilt = found["part"]
+        record = case(history, found["expected"], **(dict(rebuilt=rebuilt[0]) if rebuilt else {}))
         write_suite(options.output / "suite", "precision", f"cut down from {source}", license_id, [(name, record)])
-        steps = [" ".join(filter(None, (feature.get("operation"), feature["type"]))) for feature in found["part"][0]["features"]]
+        steps = [" ".join(filter(None, (feature.get("operation"), feature["type"]))) for feature in history["features"]]
         out |= dict(smaller=name, by=found["by"], sure=found["sure"], steps=steps)
     (options.output / "reduction.json").write_bytes(encode(out))
     return out

@@ -58,7 +58,7 @@ This is the part about one pool, slightly shortened. The kernel and all numbers 
 > target/release/lupabench case --suite cache/features --id precision-slot-1-00000012-0-0 --adapter .lupabench/mykernel/target/release/mykernel-adapter --build 0123456789ab
 > ```
 >
-> **Cut down to 2 steps and 6 curves**, it still fails like that: new extrude, cut extrude. otherkernel 1.2 makes this part right.
+> **Cut down to 2 steps and 6 curves**, it still fails like that: new extrude, cut extrude. It is right in otherkernel 1.2.
 >
 > ```sh
 > target/release/lupabench case --suite results/mykernel/0123456789ab-01234567/features/changes/smaller/1/suite --id precision-slot-1-00000012-0-0-smaller --adapter .lupabench/mykernel/target/release/mykernel-adapter --build 0123456789ab
@@ -84,7 +84,8 @@ it. The speed did not change:
 - **Cut down** is the same part with all taken out that the failure does not need ([how](cut-down.md)). Another kernel or an older build has
   to make it right, so build one that you trust first: `tools/kernel.py build OTHER`. All that is built under `.lupabench` takes part,
   and `--against` brings its own older build. The report says so when a part could not be cut down, or when the time ran out. Each
-  pool has two minutes for it. `SMALLER=600` before the command gives it ten, and `SMALLER=0` leaves it out.
+  pool has two minutes for it. `SMALLER=600` before the command gives it ten, and `SMALLER=0` leaves it out. Of a part from a dataset the
+  report shows only how small it got.
 - **Run it again** repeats one case on the later build. `--build` names that build, and
   `--reference-build` the reader of the reference files, so the command stops when another program has taken its place. For the build before, use the adapter in `.lupabench/KERNEL.before` and leave `--build` out. Add `--output DIR` to keep
   the request and the answer, for a debugger for example.

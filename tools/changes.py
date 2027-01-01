@@ -182,7 +182,8 @@ def longer(cases, key, options):
 
 def cut_down(run, groups, cases, options):
     """Cut the smallest part of each group down. The pool has one time limit, and what a group
-    leaves of its share goes to the next ones."""
+    leaves of its share goes to the next ones. Without time, or without somebody who says what is
+    right, a group only gets the command."""
     folder = options.output / "smaller"
     shutil.rmtree(folder, ignore_errors=True)
     if cases.suite not in (None, *KINDS):
@@ -194,9 +195,10 @@ def cut_down(run, groups, cases, options):
     for k, group in enumerate(groups):
         key, output = group["ids"][0], folder / str(k + 1)
         group["longer"] = longer(cases, key, options)
-        if not (options.smaller and options.other):
+        left = end - time.monotonic()
+        if left <= 0 or not options.other:
             continue
-        words = dict(id=key, output=output, seconds=max(1, (end - time.monotonic()) / (len(groups) - k)), jobs=4)
+        words = dict(id=key, output=output, seconds=left / (len(groups) - k), jobs=4)
         words |= dict(suite=None, corpus=None) | {"corpus" if cases.suite is None else "suite": cases.folder}
         words |= dict(ledger=options.after, cli=options.cli, adapter=options.adapter, other=options.other)
         try:
@@ -264,6 +266,7 @@ def explain(options):
     report = dict(
         format=FORMAT,
         pool=options.name,
+        dataset=cases.suite is None,
         cases=found["cases"],
         graded=found["graded"],
         before=options.before if options.before == "strict" else None,
@@ -339,7 +342,7 @@ def markdown(r, counts_only=False):
         lines += ["#### Worse", "", *table(r["worse"])]
     if not counts_only:
         for group in r["groups"][:GROUPS]:
-            lines += described(group, r["still_working"])
+            lines += described(group, r["still_working"], r["dataset"])
         if hidden := r["groups"][GROUPS:]:
             n = sum(len(g["ids"]) for g in hidden)
             lines += [f"{counted(n, 'more case')} in {counted(len(hidden), 'more group')}.", ""]
@@ -352,7 +355,7 @@ def markdown(r, counts_only=False):
     return "\n".join(lines)
 
 
-def described(group, working):
+def described(group, working, dataset):
     ids = group["ids"]
     cause = code(group["cause"]) if group["cause"] else "no cause given"
     lines = [f"**{counted(len(ids), 'case')}, now {group['now']}: {cause}**", ""]
@@ -376,7 +379,7 @@ def described(group, working):
         steps = f" with {size_of(dict(zip(('steps', 'curves'), group['size'])))}"
     word = "The smallest is" if len(ids) > 1 else "It is"
     lines += [f"{word} `{ids[0]}`{steps}. Run it again:", "", "```sh", group["again"], "```", ""]
-    lines += cut(group)
+    lines += cut(group, dataset)
     if len(ids) > 1:
         lines += [f"The others: {names(ids[1:])}.", ""]
     return lines
@@ -386,19 +389,21 @@ def size_of(part):
     return f"{counted(part['steps'], 'step')} and {counted(part['curves'], 'curve')}"
 
 
-def cut(group):
-    """What is left of the smallest part, and how to go on."""
+def cut(group, dataset):
+    """What is left of the smallest part, and how to go on. The steps of a part from a dataset are
+    its content, and an error can have some of it. Both stay in `changes.json`."""
     found, block = group.get("smaller"), lambda command: ["", "```sh", command, "```", ""]
     if "longer" not in group:
         return []
     if not found:
         return ["Cut it down to the steps that it takes, with another kernel or an older build to say what is right:", *block(group["longer"])]
     if "error" in found:
-        return [f"It was not cut down: {code(found['error'])}.", ""]
+        return [f"It was not cut down{'' if dataset else ': ' + code(found['error'])}.", ""]
     more = ["The time ran out. With more of it, there may be a smaller one:", *block(group["longer"])]
     if not found["smaller"]:
         return more if not found["finished"] else ["No simpler part fails like that and is right in another kernel or an older build.", ""]
-    text = f"**Cut down to {size_of(found['after'])}**, it still fails like that: {', '.join(found['steps'])}. {found['by']} makes this part right."
+    steps = "" if dataset else f": {', '.join(found['steps'])}"
+    text = f"**Cut down to {size_of(found['after'])}**, it still fails like that{steps}. It is right in {found['by']}."
     if not found["sure"]:
         text += " The recipe checker could not check every step of it."
     return [text, *block(found["again"]), *(more if not found["finished"] else [])]
