@@ -127,6 +127,7 @@ same check before a push leaves your machine, and says how to switch that on.
 | `docs/answers.md` | Where the right answer for a part comes from |
 | `docs/design-format.md` | How a part is written with named dimensions and edits, `lupabench.design/1` |
 | `docs/designs.md` | The real parts in `designs/`, what they are, and how their answers are settled |
+| `docs/evidence.md` | What these answers rest on, without each kernel in turn, and the cause of each result that is not right |
 | `docs/recipe-checker.md` | Is a compiled part the one its design describes? Worked out with no kernel |
 | `docs/design.md` | Design, licences, oracle, risks |
 | `docs/protocol.md` | The adapter protocol and history format |
