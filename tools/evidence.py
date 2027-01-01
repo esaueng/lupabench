@@ -21,7 +21,7 @@ import tomllib
 
 import settle
 from campaign import sha
-from compare import OUTCOMES, alike_in_numbers, outcome, table
+from compare import OUTCOMES, outcome, table
 
 FORMAT = "lupabench.evidence/1"
 # Whose fault a result is that is not right. What nobody could settle has no answer, and nobody is graded on it.
@@ -130,7 +130,7 @@ def run(options):
                 continue
             # Both can make the same part while one of them is only close to the answer, so it is held to the part of the first one.
             trials = [(name, history, answer | {number: rows[name][one][number] for number in NUMBERS}) for name, (history, _, answer) in parts.items()
-                      if {rows[name][one]["got"], rows[name][other]["got"]} <= {"right", "close"} and alike_in_numbers(rows[name][one], rows[name][other])]
+                      if {rows[name][one]["got"], rows[name][other]["got"]} <= {"right", "close"} and settle.close(rows[name][one], rows[name][other])]
             if not trials:
                 continue
             differ = settle.unlike(options, folder, f"pair-{k}", trials, kernels[one], kernels[other])
@@ -238,7 +238,7 @@ def disputed(data):
         if form == "faces" and data["parts"][name]["shown"]:
             continue
         for one, other in combinations([kernel for kernel, row in rows.items() if row["got"] == "wrong" and not row.get("undone") and {*NUMBERS} <= {*row}], 2):
-            if maker(one) != maker(other) and alike_in_numbers(rows[one], rows[other]):
+            if maker(one) != maker(other) and settle.close(rows[one], rows[other]):
                 yield case, one, other
 
 

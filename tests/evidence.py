@@ -115,6 +115,9 @@ class Rules(unittest.TestCase):
         for faces, shown, want in [
                 ([RIGHT, OTHER, OTHER], False, [f"p--e--by-faces: b 1 and c 1 {says}"]),
                 ([RIGHT, OTHER, OTHER], True, []), ([RIGHT, OTHER, OTHER | dict(volume=1101.0)], False, []), ([RIGHT, nowhere, nowhere], False, []),
+                # Each side of the box may be off by a millionth of the diagonal, as when an answer is settled.
+                ([RIGHT, OTHER, OTHER | dict(bbox=dict(min=[0, 0, 0], max=[10.000013, 10.000013, 10]))], False, [f"p--e--by-faces: b 1 and c 1 {says}"]),
+                ([RIGHT, OTHER, OTHER | dict(bbox=dict(min=[0, 0, 0], max=[10.00002, 10, 10]))], False, []),
                 # One has left the part as it was before the edit, which is no other reading of it.
                 ([RIGHT, OTHER, undone], False, [])]:
             data = ran({"p": part([RIGHT] * 3), "p--e": part([RIGHT] * 3, faces, shown)})
@@ -152,6 +155,9 @@ if got["status"] == "hello":
     got["kernel"], got["version"] = {name!r}
 if got["status"] == "ok":
     got["body"]["volume"] *= 1 + {off}
+    # Nearly a millionth of the diagonal of a post, which is as far as each side of a box may be off.
+    for side in {box!r}:
+        got["body"]["bbox"]["max"][side] += 5.1e-5
 print(json.dumps(got))
 """
 
@@ -169,7 +175,7 @@ class Running(unittest.TestCase):
             taller, same = (json.dumps(design.history(doc) | dict(id="post--taller--by-faces")) for doc in (design.edited(POST, "taller"), POST))
             for name, off, faces in ("a1", 0, taller), ("b1", 9e-7, same), ("c1", -9e-7, taller), ("d1", 1.5e-6, ""), ("a2", 0, taller), ("e1", 0, ""), ("f1", 9e-7, ""):
                 path = folder / name
-                path.write_text(f"#!{sys.executable}\n" + STAND_IN.format(toy=str(TOOLS[1]), name=[*name], off=off, faces=faces))
+                path.write_text(f"#!{sys.executable}\n" + STAND_IN.format(toy=str(TOOLS[1]), name=[*name], off=off, faces=faces, box=[0, 1] if name == "d1" else []))
                 path.chmod(0o755)
                 words += ["--adapter", path]
             call = lambda *more: subprocess.run([sys.executable, "-B", *more], capture_output=True, text=True)
