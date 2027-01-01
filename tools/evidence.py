@@ -19,6 +19,7 @@ import sys
 import tempfile
 import tomllib
 
+import recipe
 import settle
 from campaign import sha
 from compare import OUTCOMES, outcome, table
@@ -78,20 +79,23 @@ def run(options):
     if len({*map(maker, kernels)}) < 2:
         raise ValueError("it takes two kernels that share no code")
     programs = {name: sha(Path(adapter)) for name, adapter in kernels.items()}
-    parts, none = {}, {}
+    parts, asked, none = {}, {}, {}
     for path in options.designs:
         doc, chains = settle.read(path)
         if not settle.kept(path).is_file():
             none[doc["id"]] = len(settle.names(doc, chains))
             continue
         answers = json.loads(settle.kept(path).read_bytes())
-        for history, direct in settle.forms(doc, chains):
+        for edits, (history, direct) in zip(settle.names(doc, chains), settle.forms(doc, chains)):
             name = history["id"]
             if name not in answers["parts"] or not settle.fresh(answers["parts"][name], history, direct):
                 raise ValueError(f"{name}: this is not its answer. tools/settle.py --check says more")
             parts[name] = history, direct, answers["parts"][name]
+            asked[name] = doc, edits
     if not parts:
         return dict(format=FORMAT, kernels=programs, none=none, parts={}, without={maker(kernel): dict(gone=[], changed={}) for kernel in kernels})
+
+    like = recipe.Body([])
 
     def shown(answer):
         return answer["by_faces"].get("forms") == settle.SHOWN
@@ -124,13 +128,16 @@ def run(options):
                     records.append((faces, settle.case(direct | dict(id=faces), parts[before][2], parts[before][0] | dict(id=faces))))
             for case, row in settle.judged(options, folder, f"before-{k}", "precision", records, adapter).items() if records else ():
                 rows[case][kernel]["undone"] = outcome(row) in ("right", "close")
-        same = {name: [] for name in parts}
+        same, few = {name: [] for name in parts}, {}
         for k, (one, other) in enumerate(combinations(kernels, 2)):
             if maker(one) == maker(other):
                 continue
             # Both can make the same part while one of them is only close to the answer, so it is held to the part of the first one.
-            trials = [(name, history, answer | {number: rows[name][one][number] for number in NUMBERS}) for name, (history, _, answer) in parts.items()
-                      if {rows[name][one]["got"], rows[name][other]["got"]} <= {"right", "close"} and settle.close(rows[name][one], rows[name][other])]
+            trials = []
+            for name, (history, _, answer) in parts.items():
+                if {rows[name][one]["got"], rows[name][other]["got"]} <= {"right", "close"} and settle.close(rows[name][one], rows[name][other]):
+                    few[name] = few.get(name) or settle.apart(recipe.Body(settle.asked_for(*asked[name]), like))
+                    trials.append((name, history, answer | few[name] | {number: rows[name][one][number] for number in NUMBERS}))
             if not trials:
                 continue
             differ = settle.unlike(options, folder, f"pair-{k}", trials, kernels[one], kernels[other])

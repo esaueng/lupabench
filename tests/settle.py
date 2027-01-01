@@ -382,6 +382,27 @@ class Points(unittest.TestCase):
                 for what, other in planted:
                     self.assertTrue(any(settle.shows(other, point) for some in found.values() for point in some), what)
 
+    def test_two_kernels_are_compared_without_those_of_a_mistake(self):
+        """A lip that is a tenth too tall takes a point very close to it. Two kernels are compared without that one, so their meshes need not be that fine."""
+        doc = lip_post(0.1)
+        body, planted = self.body(design.history(doc)), [(what, self.body(made)) for what, made in settle.mistakes(doc, 0)]
+        found, few = settle.points(body, planted)[0], settle.apart(body)
+        self.assertEqual({name: len(some) for name, some in few["points"].items()}, {name: 2 * settle.PAIRS for name in found})
+        for name, some in few["points"].items():
+            self.assertEqual(some, found[name][: len(some)])
+        self.assertEqual(few["clearance"], settle.clearance(body, few["points"]))
+        self.assertGreater(few["clearance"], 2 * settle.clearance(body, found))
+        # A step can have fewer pairs at first. Then the next point is one of a mistake, and it stays out as well.
+        real = settle.by_step
+        with tempfile.TemporaryDirectory() as folder, patch.object(settle, "by_step", lambda body, closer=1: {
+                name: some[:2] if closer == 1 else some for name, some in real(body, closer).items()}):
+            path = Path(folder) / "post.json"
+            path.write_text(json.dumps(doc))
+            kept = settle.supported(path, 0)
+        self.assertEqual({name: len(some) for name, some in kept["pairs"]["points"].items()}, {name: 4 for name in kept["points"]})
+        self.assertGreater(len(kept["points"]["post"]), 4)
+        self.assertGreater(kept["pairs"]["clearance"], 2 * kept["clearance"])
+
     def test_what_an_edit_takes_away(self):
         """The part has nothing there, so the points come from the step that is gone."""
         doc = DOCS["clevis"]
