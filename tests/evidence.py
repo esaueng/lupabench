@@ -203,14 +203,15 @@ class Running(unittest.TestCase):
                 parts = evidence.run(options)["parts"]
             self.assertEqual([len(part["same"]) for part in parts.values()], [0, 1])
             # A point that was added for a small mistake can be very close to a wall. It is not for the comparison of two kernels, which would need very fine meshes then.
+            # A step can have fewer pairs before it, so its place among the points says nothing.
             kept = json.loads(before)
             was, near = kept["parts"]["post"], [[19.999, 6.0, 25.0], True]
-            kept["parts"]["post"] = settle.signed(was | dict(clearance=0.001, points=dict(post=[*was["points"]["post"], near])))
+            kept["parts"]["post"] = settle.signed(was | dict(clearance=0.001, points=dict(post=[*was["points"]["post"][:4], near])))
             answers.write_text(json.dumps(kept))
             with patch.object(settle, "unlike", return_value={}) as unlike, redirect_stdout(StringIO()):
                 evidence.run(options)
             (name, _, trial), _ = unlike.call_args.args[3]
-            self.assertEqual((name, trial["points"]), ("post", dict(post=was["points"]["post"][:6])))
+            self.assertEqual((name, json.loads(json.dumps(trial["points"]))), ("post", dict(post=was["points"]["post"][:6])))
             self.assertGreater(trial["clearance"], 0.02)
             answers.write_bytes(before)
             # Two kernels are not enough to leave one out.

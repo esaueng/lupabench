@@ -105,17 +105,24 @@ def read(path):
 # Test points.
 
 
-def points(body, mistakes, farther=lambda what: ()):
-    """A few points for each step, in pairs, one inside and one outside, and the mistakes that none of them shows. The pairs are spread over what
-    the step makes, and more are added where a mistake would get past them. If all do, there may be something in the wrong part that should not
-    be there, such as a hole that an edit takes away. Then points come from its own steps. For a small mistake they are closer to the surface.
-    `farther` gives larger ones for a mistake that nothing shows, each with its name. The last thing returned is which of them was shown instead."""
-    out, missed, instead, near = {}, [], {}, {1: by_step(body)}
-    for name, made in near[1].items():
-        sure = [min(abs(body.value(p)) for p, _ in pair) for pair in made]
-        clear = [pair for pair, far in zip(made, sure) if far >= 0.9 * max(sure)]
+def spread(body, made):
+    """A few points for each step, in pairs that are spread over what the step makes. `made` has all pairs of the recipe checker."""
+    out = {}
+    for name, some in made.items():
+        sure = [min(abs(body.value(p)) for p, _ in pair) for pair in some]
+        clear = [pair for pair, far in zip(some, sure) if far >= 0.9 * max(sure)]
         chosen = [clear[k * len(clear) // PAIRS] for k in range(min(PAIRS, len(clear)))]
         out[name] = [point for pair in chosen for point in pair]
+    return out
+
+
+def points(body, mistakes, farther=lambda what: ()):
+    """A few points for each step, in pairs, one inside and one outside, and the mistakes that none of them shows. The pairs are spread over what
+    the step makes, and single points are added where a mistake would get past them. If all do, there may be something in the wrong part that should not
+    be there, such as a hole that an edit takes away. Then points come from its own steps. For a small mistake they are closer to the surface.
+    `farther` gives larger ones for a mistake that nothing shows, each with its name. The last thing returned is which of them was shown instead."""
+    missed, instead, near = [], {}, {1: by_step(body)}
+    out = spread(body, near[1])
 
     def caught(other):
         """Does a point show this mistake? If none does so far, one is added."""
@@ -172,10 +179,10 @@ def clearance(body, given):
     return near
 
 
-def spread(body, history, given):
-    """The test points without those that are closer, for the comparison of two kernels, and how far these are from the surface. That one says itself how
-    fine the meshes are. With a point very close to a wall they would have to be finer than a kernel can make them."""
-    pairs = {feature["name"]: given[feature["name"]][: 2 * PAIRS] for feature in history["features"]}
+def apart(body):
+    """The test points for the comparison of two kernels, and how far they are from the surface. Those that were added for a mistake are not among them. They can
+    be very close to a wall, and the meshes would have to be finer than a kernel can make them. The comparison says itself how fine they are."""
+    pairs = spread(body, by_step(body))
     return dict(points=pairs, clearance=clearance(body, pairs))
 
 
@@ -277,7 +284,7 @@ def supported(path, k, first=0):
 
     given, missed, instead = points(body, planted, farther)
     return dict(points=given, clearance=clearance(body, given), missed=missed, planted=len(planted), impossible=impossible, instead=instead,
-                pairs=spread(body, history, given))
+                pairs=None if first else apart(body))
 
 
 def together(shares):

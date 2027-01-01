@@ -100,10 +100,6 @@ def run(options):
     def shown(answer):
         return answer["by_faces"].get("forms") == settle.SHOWN
 
-    def spread(name):
-        """The test points for the comparison of two kernels, as when the answer was settled."""
-        return settle.spread(recipe.Body(settle.asked_for(*asked[name]), like), parts[name][0], parts[name][2]["points"])
-
     def graded(stage, some):
         """What every kernel makes of some parts, by steps and by faces. `some` has the answers."""
         records = []
@@ -140,7 +136,7 @@ def run(options):
             trials = []
             for name, (history, _, answer) in parts.items():
                 if {rows[name][one]["got"], rows[name][other]["got"]} <= {"right", "close"} and settle.close(rows[name][one], rows[name][other]):
-                    few[name] = few.get(name) or spread(name)
+                    few[name] = few.get(name) or settle.apart(recipe.Body(settle.asked_for(*asked[name]), like))
                     trials.append((name, history, answer | few[name] | {number: rows[name][one][number] for number in NUMBERS}))
             if not trials:
                 continue

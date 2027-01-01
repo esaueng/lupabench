@@ -382,6 +382,17 @@ class Points(unittest.TestCase):
                 for what, other in planted:
                     self.assertTrue(any(settle.shows(other, point) for some in found.values() for point in some), what)
 
+    def test_two_kernels_are_compared_without_those_of_a_mistake(self):
+        """A lip that is a tenth too tall takes a point very close to it. Two kernels are compared without that one, so their meshes need not be that fine."""
+        doc = lip_post(0.1)
+        body, planted = self.body(design.history(doc)), [(what, self.body(made)) for what, made in settle.mistakes(doc, 0)]
+        found, few = settle.points(body, planted)[0], settle.apart(body)
+        self.assertEqual({name: len(some) for name, some in few["points"].items()}, {name: 2 * settle.PAIRS for name in found})
+        for name, some in few["points"].items():
+            self.assertEqual(some, found[name][: len(some)])
+        self.assertEqual(few["clearance"], settle.clearance(body, few["points"]))
+        self.assertGreater(few["clearance"], 2 * settle.clearance(body, found))
+
     def test_what_an_edit_takes_away(self):
         """The part has nothing there, so the points come from the step that is gone."""
         doc = DOCS["clevis"]
