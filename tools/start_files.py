@@ -22,7 +22,7 @@ import design
 import design_jobs
 import settle
 import step_edges
-from campaign import sha
+from campaign import fingerprint, sha
 from compare import listed, percent, quietly, table
 from suites import encode, write_suite
 from trial import same, saved, talk
@@ -332,9 +332,10 @@ def main():
     designs, answers = settled(options.designs)
     if not answers:
         raise ValueError("none of these designs has a settled answer")
-    # A run is kept as long as nothing of it has changed.
+    # A run is kept as long as nothing of it has changed. The files and the runs go by the names of the kernels, so these count as well.
     beside = [path for path in (d.parent / "answers" / d.name for d in options.designs) if path.is_file()]
-    work = options.output / used(options.cli, *(k.adapter for k in kernels), *options.designs, *beside)
+    needs = [*(k.name for k in kernels), used(options.cli, *(k.adapter for k in kernels), *options.designs, *beside)]
+    work = options.output / fingerprint(" ".join(needs))[:8]
     work.mkdir(parents=True, exist_ok=True)
     report = dict(
         format=FORMAT,

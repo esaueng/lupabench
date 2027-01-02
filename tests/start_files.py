@@ -231,6 +231,15 @@ class Whole(unittest.TestCase):
         self.assertEqual(run().returncode, 0)
         self.assertEqual(states(), dict(moody="disputed", other="good", toy="good"))
 
+    def test_a_name_that_goes_to_another_kernel(self):
+        """The same two kernels again, one of them under the name that the other one had."""
+        (_, proud), toy = self.kernel("proud", habit="proud"), TOOLS[1]
+        for names in "ab", "bc":
+            done = self.run_with((names[0], proud), (names[1], toy), designs=self.designs[:1])
+            self.assertEqual(done.returncode, 0, done.stderr)
+            files = json.loads((self.folder / "out/start-files.json").read_bytes())["parts"]["post-0"]["files"]
+            self.assertEqual({name: file["state"] for name, file in files.items()}, {names[0]: "disputed", names[1]: "good"})
+
     def test_the_judge_knows_whose_file_it_is_before_a_job(self):
         """This one answers once, when the run begins, and is never heard of again."""
         path, heard = self.folder / "mum", self.folder / "heard"
