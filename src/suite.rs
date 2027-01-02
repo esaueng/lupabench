@@ -282,6 +282,9 @@ fn prepare(
 /// The format tag of a request that must be refused.
 const REFUSAL_FORMAT: &str = "lupabench.refusal/1";
 
+/// The same, when it is asked of a part that is there already.
+const LIVE_REFUSAL_FORMAT: &str = "lupabench.refusal/2";
+
 /// A request that no part can answer, and the twin that shows it is refused for the
 /// right reason: it differs in one feature only, and that one can be built.
 #[derive(Deserialize)]
@@ -291,6 +294,23 @@ struct Impossible {
     request: String,
     history: History,
     possible: Generated,
+    /// The part that is there already.
+    start: Option<Start>,
+}
+
+/// The part that the first features of both histories make.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Start {
+    /// How many they are.
+    features: usize,
+    expected: Analytic,
+}
+
+/// Both requests, to be sent to a kernel that starts afresh, or to one that has a part.
+enum Asked {
+    Afresh(Box<Pair>),
+    OfPart(Box<(MustRefuse, History, job::Job)>),
 }
 
 /// The impossible request, and the possible one with its answer.
@@ -316,17 +336,37 @@ pub(crate) fn hold_to_own_mesh(row: &mut Row) {
     }
 }
 
-fn pair(file: &CaseFile, config: &Config) -> Result<Pair, String> {
+fn asked(file: &CaseFile, config: &Config) -> Result<Asked, String> {
     let case: Impossible = read_as(file)?;
     let (possible, truth, deflection) = analytic(case.possible, file, config)?;
     let (a, b) = (&case.history, &possible.history);
     let changed = a.features.iter().zip(&b.features).filter(|(a, b)| a != b);
-    if case.format != REFUSAL_FORMAT
+    let format = if case.start.is_some() {
+        LIVE_REFUSAL_FORMAT
+    } else {
+        REFUSAL_FORMAT
+    };
+    if case.format != format
         || !known_request(&case.request)
         || (&a.format, &a.id, a.features.len()) != (&b.format, &b.id, b.features.len())
         || changed.count() != 1
     {
         return Err("invalid pair of requests".into());
+    }
+    if let Some(start) = case.start {
+        let job = job::of_refusal(
+            file,
+            config,
+            case.request.clone(),
+            (start.features, start.expected),
+            a,
+            (b, truth),
+        )?;
+        let unanswered = MustRefuse {
+            request: case.request,
+            answer: Answer::Nothing,
+        };
+        return Ok(Asked::OfPart(Box::new((unanswered, case.history, job))));
     }
     // Two requests, so two ids. Whoever keeps answers by id can tell them apart.
     let ask = |n, history| Request::Replay {
@@ -337,13 +377,35 @@ fn pair(file: &CaseFile, config: &Config) -> Result<Pair, String> {
             mesh: true,
         },
     };
-    Ok(Pair {
+    Ok(Asked::Afresh(Box::new(Pair {
         request: case.request,
         impossible: ask(1, case.history),
         possible: ask(2, possible.history),
         truth: Reference::Analytic(truth),
         deflection,
-    })
+    })))
+}
+
+/// Ask for something impossible of a part that is there already. Refusing it is right, but it
+/// counts only if the part is unchanged, and can still be given what the possible twin asks for.
+fn evaluate_live_refusal(
+    out: Evaluated,
+    (mut asked, history, job): (MustRefuse, History, job::Job),
+    config: &Config,
+) -> Evaluated {
+    let mut out = job::evaluate(out, job, config);
+    out.row.features = history.features.len();
+    out.history = Some(history);
+    let steps = &out.row.steps;
+    asked.answer = match steps.iter().find_map(|step| step.answer) {
+        Some(answer) => answer,
+        None if steps.is_empty() => Answer::Nothing,
+        None => Answer::NotAsked,
+    };
+    if out.row.verdict != Verdict::ReferenceInvalid {
+        out.row.must_refuse = Some(asked);
+    }
+    out
 }
 
 /// Ask for something impossible. Refusing it is right, but it counts only if the kernel
@@ -446,8 +508,9 @@ pub fn evaluate(file: &CaseFile, suite: Suite, config: &Config) -> Evaluated {
         out
     };
     if suite == Suite::Refusal {
-        return match pair(file, config) {
-            Ok(pair) => evaluate_refusal(out, pair, config, started),
+        return match asked(file, config) {
+            Ok(Asked::Afresh(pair)) => evaluate_refusal(out, *pair, config, started),
+            Ok(Asked::OfPart(live)) => evaluate_live_refusal(out, *live, config),
             Err(why) => unqualified(out, &why, started),
         };
     }

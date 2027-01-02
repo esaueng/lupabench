@@ -33,7 +33,7 @@ from ask import ask, call
 
 FORMAT = "lupabench.webassembly/1"
 WASM = Path(__file__).resolve().parent / "wasm"
-POOLS = ("precision", "boundary", "features", "refusals", "richer", "synthetic", "larger")
+POOLS = ("precision", "boundary", "features", "refusals", "live", "richer", "synthetic", "larger")
 # Those with parts of an everyday size. The larger ones are run, and not timed one by one.
 TIMED = ("precision", "boundary", "features", "synthetic")
 DESKTOP = "desktop"

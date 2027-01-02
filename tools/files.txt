@@ -10,6 +10,7 @@ baselines/abc-v1.sha256
 baselines/generated-v1.sha256
 baselines/generated-v2.sha256
 baselines/generated-v3.sha256
+baselines/generated-v4.sha256
 baselines/import-sources.sha256
 baselines/import-v1.sha256
 baselines/planted-mistakes.json
@@ -154,6 +155,7 @@ tests/jobs.py
 tests/jobs.rs
 tests/kernels.py
 tests/larger.py
+tests/live.py
 tests/mistakes.py
 tests/pairs.rs
 tests/protocol.rs
@@ -195,6 +197,7 @@ tools/jobs.py
 tools/kernel.py
 tools/landmarks.py
 tools/larger.py
+tools/live.py
 tools/local_advisor.py
 tools/meets.py
 tools/minimize.py

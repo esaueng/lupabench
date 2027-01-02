@@ -10,7 +10,9 @@
 //! only another toy can read it. `LUPABENCH_TOY_JOB` names its bad habits: `none`
 //! knows no jobs, `unsaved` writes no files, `deaf` cannot be cancelled, `stubborn`
 //! says it can and goes on, `careless` spoils its part when it does not do an edit,
-//! `yes` does what is impossible, `chatty` answers twice, `crash` ends in an edit,
+//! `yes` does what is impossible, `lost` says that it did and has no part then, `no` refuses every edit,
+//! `guarded` lets its adapter refuse, `silent` does not say who did, `chatty` answers twice,
+//! `crash` ends in an edit,
 //! `restless` spoils its part when it saves it, `uneasy` does so by less than a millionth,
 //! `worn` writes a file that is a bit off.
 
@@ -172,6 +174,18 @@ impl Job {
             eprintln!("toy adapter: crashing on purpose");
             std::process::exit(101);
         }
+        let refuse = |reason: &str| Response::Refused {
+            stage: "move_faces".to_owned(),
+            reason: reason.to_owned(),
+            by: match () {
+                () if habit("silent") => None,
+                () if habit("guarded") => Some(Refuser::Adapter),
+                () => Some(Refuser::Kernel),
+            },
+        };
+        if habit("no") {
+            return refuse("it does nothing");
+        }
         let up = profiles[0].frame.z;
         let mut end = *to;
         for feature in features {
@@ -206,8 +220,11 @@ impl Job {
                 if habit("careless") {
                     *to = 0.99f64.mul_add(*to, 0.01 * *from);
                 }
-                let reason = "nothing would be left".to_owned();
-                return refused("move_faces", reason, Refuser::Kernel);
+                if habit("lost") {
+                    self.part = None;
+                    return Response::Done { ms: None };
+                }
+                return refuse("nothing would be left");
             }
         }
         *to = end;
@@ -269,7 +286,7 @@ impl Job {
             }
             Request::Edit { history } => self.edit(&history.features, given_up),
             Request::Measure { options } => self.part.as_ref().map_or_else(
-                || unsupported("a job without a part"),
+                || refused("measure", "there is no part".to_owned(), Refuser::Kernel),
                 |part| measured(part, options),
             ),
             Request::Export { file } => {

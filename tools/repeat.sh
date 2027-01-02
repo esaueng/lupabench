@@ -124,7 +124,7 @@ case $mode in
     exit 2
     ;;
 esac
-suites=(precision boundary features refusals richer deepcad)
+suites=(precision boundary features refusals live richer deepcad)
 if [[ -x $reader ]]; then
   suites+=(synthetic)
   [[ ${IMPORTS:-} != true ]] || suites+=(imports)

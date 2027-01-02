@@ -222,9 +222,8 @@ The [trial](trial.md) has a small form of K3 and K4.
 
 ## N. Must be refused
 
-A kernel passes only by refusing and leaving the part unchanged. A script makes
-these cases. Those that a history can express [exist](must-refuse.md): N1, N2, N5, N7 and the blends of N3. [Jobs](jobs.md) check
-the unchanged part too, and have N4.
+A kernel passes only by refusing and leaving the part unchanged. Scripts make
+these cases, and [all of them exist](must-refuse.md) but N6. Each is asked of a part that is there already.
 
 | ID | Request |
 |---|---|

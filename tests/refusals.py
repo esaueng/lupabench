@@ -98,7 +98,7 @@ class Refusals(unittest.TestCase):
 
     def test_each_answer_is_told_apart(self):
         docs = [made(k, "block") for k in ("crossed", "unclosed", "flat", "sliver")]
-        columns = list(report.ANSWERS)
+        columns = [name for name in report.ANSWERS if name not in report.LIVE]
         for way, verdict, grade, answer, column in (
             ("kernel", "match", None, "refused-by-kernel", "refused-by-kernel"),
             ("adapter", "match-loose", None, "refused-by-adapter", "refused-by-adapter"),

@@ -429,7 +429,7 @@ class Scheduled(unittest.TestCase):
     def test_each_pool_runs_twice_here_and_once_elsewhere(self):
         done, calls, _ = self.scheduled("here", IMPORTS="true")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        pools = ["precision", "boundary", "features", "refusals", "richer", "deepcad", "arcade", "zero", "synthetic"]
+        pools = ["precision", "boundary", "features", "refusals", "live", "richer", "deepcad", "arcade", "zero", "synthetic"]
         self.assertEqual(len(calls), 3 * len(pools))
         for run, again, compare in zip(*[iter(calls)] * 3):
             self.assertEqual(run.replace("/first/", "/second/"), again)
@@ -439,7 +439,7 @@ class Scheduled(unittest.TestCase):
         handed = {"pools"} | {p + ".json" if p in third else p for p in pools}
         self.assertEqual(shared, handed)
         kept = sorted(p.name for p in (self.root / "results/repeat/remus/share/pools").iterdir())
-        self.assertEqual(kept, ["boundary", "features", "precision", "refusals", "richer"])
+        self.assertEqual(kept, ["boundary", "features", "live", "precision", "refusals", "richer"])
 
         done, calls, _ = self.scheduled("elsewhere", "there", IMPORTS="true")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -471,7 +471,7 @@ class Scheduled(unittest.TestCase):
         (self.root / "target/occt-reference").unlink()
         done, calls, _ = self.scheduled("elsewhere", "there", IMPORTS="true")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 14)
         self.assertFalse([c for c in calls if "--reference-adapter" in c])
 
     def test_one_failure_fails_the_run_and_hides_no_other_pool(self):
@@ -497,7 +497,7 @@ class Scheduled(unittest.TestCase):
                 again = [x.count("SECRET") for x in (done.stdout + done.stderr, summary)]
                 self.assertEqual(shown, again)
                 if fail == "none":
-                    self.assertEqual(summary.count("9 cases."), 9)
+                    self.assertEqual(summary.count("9 cases."), 10)
 
 
 if __name__ == "__main__":

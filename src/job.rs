@@ -14,7 +14,7 @@ use crate::case::{
 use crate::corpus::{CaseFile, fnv1a};
 use crate::history::{FORMAT_3, Feature, History};
 use crate::judge::{Analytic, Grade, Reference, Verdict, judge_measured};
-use crate::ledger::{Ended, Measured, Row, StepRow, short};
+use crate::ledger::{Answer, Ended, Measured, Row, StepRow, short};
 use crate::protocol::{Body, Failure, JOB, Options, Refuser, Request, Response, Session};
 use crate::suite::{Generated, analytic, digest, hold_to_own_mesh, known_request, read_as, usable};
 
@@ -238,6 +238,55 @@ pub(crate) fn load(file: &CaseFile, config: &Config) -> Result<Job, String> {
     })
 }
 
+/// Something impossible that is asked of a part that is there already, as a job: then follows its
+/// possible twin. The first `made` features of both make the part, and `start` is its answer.
+/// The twin with its answer has been checked as a whole.
+pub(crate) fn of_refusal(
+    file: &CaseFile,
+    config: &Config,
+    request: String,
+    (made, start): (usize, Analytic),
+    impossible: &History,
+    (twin, expected): (&History, Analytic),
+) -> Result<Job, String> {
+    let split = |history: &History| {
+        let (part, asked) = history.features.split_at_checked(made)?;
+        (!part.is_empty() && !asked.is_empty()).then(|| (part.to_vec(), asked.to_vec()))
+    };
+    let (Some((part, refused)), Some((same, features))) = (split(impossible), split(twin)) else {
+        return Err("no part, or nothing to ask of it".into());
+    };
+    if part != same {
+        return Err("the part is not the same one".into());
+    }
+    on_part(&file.id, &features).check_on_part()?;
+    let history = History {
+        features: part,
+        ..twin.clone()
+    };
+    let (history, start) = built(history, start, file, config)?;
+    Ok(Job {
+        open: Request::Open {
+            id: file.id.clone(),
+            history: Some(history),
+            files: Vec::new(),
+        },
+        start,
+        steps: vec![
+            Step::Refuse {
+                name: "impossible".to_owned(),
+                features: refused,
+                request,
+            },
+            Step::Edit {
+                name: "twin".to_owned(),
+                features,
+                expected: Box::new(expected),
+            },
+        ],
+    })
+}
+
 /// A folder for the files of one job. It is gone when the job ends.
 struct Folder(PathBuf);
 
@@ -262,6 +311,7 @@ struct Outcome {
     row: Box<Row>,
     /// How long the step itself took, without a look at the part.
     ms: f64,
+    answer: Option<Answer>,
     ended: Option<Ended>,
 }
 
@@ -270,6 +320,7 @@ impl Outcome {
         Self {
             row: Box::new(row),
             ms,
+            answer: None,
             ended: None,
         }
     }
@@ -439,9 +490,16 @@ impl Runner<'_> {
     fn refuse(&mut self, features: &[Feature]) -> Outcome {
         let history = on_part(self.id, features);
         let (answer, ms) = self.ask(Request::Edit { history });
+        let mut given = Answer::Nothing;
         let row = match answer {
             Ok(Response::Refused { by, .. }) => {
                 let mut row = self.unchanged("a refused edit");
+                given = match by {
+                    _ if !row.verdict.reproduced() => Answer::Changed,
+                    Some(Refuser::Kernel) => Answer::RefusedByKernel,
+                    Some(Refuser::Adapter) => Answer::RefusedByAdapter,
+                    None => Answer::Refused,
+                };
                 // As for a request without a job: only the kernel's own refusal is a full match.
                 if row.verdict == Verdict::Match && by != Some(Refuser::Kernel) {
                     row.verdict = Verdict::MatchLoose;
@@ -456,22 +514,36 @@ impl Runner<'_> {
                 let options = Options { deflection, mesh };
                 match self.ask(Request::Measure { options }).0 {
                     Ok(Response::Ok { body }) => {
-                        let (text, grade) = if body.valid {
-                            ("impossible edit, called valid", Grade::Wrong)
+                        let (text, grade);
+                        (text, grade, given) = if body.valid {
+                            ("called valid", Grade::Wrong, Answer::Valid)
                         } else {
-                            ("impossible edit, called invalid", Grade::Invalid)
+                            ("called invalid", Grade::Invalid, Answer::Invalid)
                         };
+                        let text = &format!("impossible edit, {text}");
                         let mut row = self.row(Verdict::Mismatch, text);
                         row.grade = Some(grade);
                         row.result = Some(Measured::of(&body));
                         row
                     }
+                    // It said that it was done, and now it does not show the part. So do kernels that
+                    // find out only then that it is an invalid one.
+                    Ok(Response::Refused { reason, .. }) => {
+                        given = Answer::Invalid;
+                        let text = "impossible edit, called done, and then no part";
+                        let mut row = self.row(Verdict::Mismatch, text);
+                        row.reason = Some(short(&reason));
+                        row
+                    }
                     other => self.failed(other),
                 }
             }
-            other => return self.not_done(other, ms),
+            other => *self.not_done(other, ms).row,
         };
-        Outcome::of(row, ms)
+        Outcome {
+            answer: Some(given),
+            ..Outcome::of(row, ms)
+        }
     }
 
     /// Start an edit, give it up, and see that the part is there and unchanged. A kernel that
@@ -796,6 +868,7 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
             verdict: row.verdict,
             cause: row.cause.clone(),
             grade: row.grade,
+            answer: outcome.answer,
             ended: outcome.ended,
             ms: outcome.ms,
         });

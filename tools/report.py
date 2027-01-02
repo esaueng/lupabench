@@ -173,10 +173,14 @@ ANSWERS = {
     "refused-by-adapter": "By the adapter",
     "refused": "Not said by whom",
     "twin": "Twin not built either",
+    "changed": "Refused, and the part changed",
     "valid": "Part called valid",
     "invalid": "Part called invalid",
     "nothing": "No answer",
+    "not-asked": "Not asked, as the part was not right",
 }
+# Only a part that was there before can show these.
+LIVE = ("changed", "not-asked")
 
 
 def refusals(rows):
@@ -299,6 +303,7 @@ def audit(root, suite, cli):
         wrong_matches=wrong_matches(rows),
         uncertified=uncertified(rows.values()),
         refusals=refusals(rows.values()),
+        live_refusals=any("must_refuse" in r and r.get("steps") for r in rows.values()),
         # Refusals of possible parts that the kernel never saw.
         adapter_refusals=sum(
             r["verdict"] == "refused" and r.get("refused_by") == "adapter"
@@ -390,16 +395,18 @@ def markdown(r):
             ]
         )
     if r["refusals"]:
+        columns = {k: name for k, name in ANSWERS.items() if r["live_refusals"] or k not in LIVE}
+        unharmed = " and the part that was there before is unchanged" if r["live_refusals"] else ""
         items.extend(
             [
-                "These requests must be refused. A refusal counts when the possible twin is built, and strictly only when the kernel refused.",
+                f"These requests must be refused. A refusal counts when the possible twin is built{unharmed}, and strictly only when the kernel refused.",
                 "",
-                "| Request | " + " | ".join(ANSWERS.values()) + " |",
-                "|---|" + "---:|" * len(ANSWERS),
+                "| Request | " + " | ".join(columns.values()) + " |",
+                "|---|" + "---:|" * len(columns),
             ]
         )
         for request, n in r["refusals"].items():
-            cells = " | ".join(f"{n.get(k, 0):,}" for k in ANSWERS)
+            cells = " | ".join(f"{n.get(k, 0):,}" for k in columns)
             items.append(f"| {request} | {cells} |")
         items.append("")
     own = r["own_numbers"]

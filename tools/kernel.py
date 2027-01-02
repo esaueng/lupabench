@@ -13,19 +13,21 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-GENERATED = ("precision", "boundary", "features", "refusals", "richer", "synthetic", "larger")
+# Requests that must be refused. Nothing compares kernels by them or times them.
+ASKED = ("refusals", "live")
+GENERATED = ("precision", "boundary", "features", *ASKED, "richer", "synthetic", "larger")
 IMPORTS = ("arcade", "zero")
 # Found files that only the comparison of kernels uses: the histories, and the files alone.
 ABC = ("abc", "abc-files")
 GROUPS = dict(generated=GENERATED, imports=IMPORTS)
 # In the order in which they run. A slow kernel can need hours for the larger parts, so those come
 # last and keep no other pool from running.
-POOLS = (*GENERATED[:5], "deepcad", *IMPORTS, "synthetic", "larger")
+POOLS = (*GENERATED[:6], "deepcad", *IMPORTS, "synthetic", "larger")
 # The quick check takes a fixed part of these.
-QUICK = GENERATED[:5]
+QUICK = GENERATED[:6]
 # The speed check never times these: found files and larger parts take long, and a request that
 # has to be refused takes little. Larger parts have a report of their own (tools/growth.py).
-UNTIMED = (*IMPORTS, "refusals", "larger")
+UNTIMED = (*IMPORTS, *ASKED, "larger")
 # A run takes a sample of these. The other pools run whole.
 SAMPLE = dict(deepcad=1000, synthetic=1000)
 CLI = "target/release/lupabench"
@@ -491,7 +493,7 @@ def main():
             if name == "trial":
                 c.add_argument("--rounds", type=int, default=3, help="how often everything runs, for the times")
             else:
-                compared = GENERATED if name == "wasm" else (*GENERATED[:3], *GENERATED[4:], *ABC, *IMPORTS)
+                compared = GENERATED if name == "wasm" else (*(p for p in GENERATED if p not in ASKED), *ABC, *IMPORTS)
                 c.add_argument("--pools", nargs="+", default=compared, choices=compared, metavar="POOL")
                 c.add_argument("--parts", type=int, default=100, help="how many to time. With 0 nothing is timed")
             if name != "compare":

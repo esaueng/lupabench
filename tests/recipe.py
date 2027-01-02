@@ -28,6 +28,7 @@ import design
 import features
 import intelligence
 import landmarks
+import live
 import meets
 import mistakes
 import precision
@@ -119,6 +120,19 @@ class Same(unittest.TestCase):
                         with patch.object(recipe, "CELLS", 1000):
                             low, high = recipe.volume(Body(steps.history(case["history"])))
                         self.assertTrue(low < case["expected"]["volume"] < high, (low, case["expected"]["volume"], high))
+
+    def test_a_live_part_is_checked_before_and_after_its_twin(self):
+        key = "live-sunk-1-00000027"
+        case = json.loads(json.dumps(live.case(key, key, "sunk", 0)))
+        before, after = (x["expected"]["witnesses"] for x in (case["start"], case["possible"]))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "case.json")
+            path.write_text(json.dumps(case))
+            self.assertEqual(recipe.witnesses(path), dict(right=len(before) + len(after)))
+            # One wrong point of the part that is there first.
+            before[0][1] = not before[0][1]
+            path.write_text(json.dumps(case))
+            self.assertEqual(recipe.witnesses(path), dict(right=len(before) + len(after) - 1, wrong=1))
 
 
 # What a compiler could get wrong. Each changes one feature in place, or says that it has nothing to change.
