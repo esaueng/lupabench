@@ -542,20 +542,46 @@ fn steps_that_are_done_once_more_take_no_time() {
     );
 }
 
+/// Run a job with a kernel that ends with the finer mesh. Its third process, which does the
+/// steps of the job once more, can have other habits than the two before.
+fn another_time(id: &str, job: &Value, [before, then]: [&str; 2]) -> Row {
+    let [script, count] = ["sh", "count"].map(|end| folder(&format!("{id}.{end}")));
+    let _ = std::fs::remove_file(&count);
+    let text = format!(
+        "echo >> '{0}'\nhabit={before}\n[ $(wc -l < '{0}') -ge 3 ] && habit={then}\n\
+         LUPABENCH_TOY_JOB=quits,late,$habit exec '{TOY}'\n",
+        count.display()
+    );
+    std::fs::write(&script, text).unwrap();
+    let mut config = config(Suite::Job, "", Duration::from_secs(20));
+    config.adapter = Adapter::new(vec!["sh".to_owned(), script.display().to_string()]);
+    let row = run_with(Suite::Job, id, job, &config);
+    assert_eq!(std::fs::read(&count).unwrap().len(), 3);
+    row
+}
+
 /// Nobody can say what it would have done without the finer mesh.
 #[test]
-fn a_kernel_that_makes_another_part_the_second_time_is_not_judged() {
-    let lost = |row: &Row, why: &str| {
+fn a_kernel_that_shows_another_part_the_second_time_is_not_judged() {
+    let lost = |row: &Row| {
         assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{row:?}");
         let cause = row.cause.as_deref().unwrap();
         assert!(cause.ends_with(", part lost in a finer mesh"), "{cause}");
-        assert!(row.reason.as_ref().unwrap().contains(why), "{row:?}");
+        let why = row.reason.as_ref().unwrap();
+        assert!(why.contains("another answer"), "{why}");
         let before = row.steps.len() - 1;
         assert!(steps(row)[..before].iter().all(|s| s.1 == Verdict::Match));
         before
     };
-    let row = finer("another", &job("another"), "quits,late,hasty");
-    assert_eq!(lost(&row, "another part"), 6);
+    let whole = job("another");
+    for (habit, steps) in [("hasty", 6), ("shaky", 6)] {
+        assert_eq!(lost(&another_time("another", &whole, ["", habit])), steps);
+    }
+    // One that keeps a finer mesh shows it again, because it is asked for it again.
+    for habit in ["", "keeps"] {
+        let row = another_time("another", &whole, [habit; 2]);
+        assert_eq!(row.verdict, Verdict::Match, "{habit}: {row:?}");
+    }
 
     // Two parts that have the same numbers when they are turned round: half of the block, which
     // its test points tell from the turned one, and one that stands on its wider side.
@@ -599,10 +625,9 @@ fn a_kernel_that_makes_another_part_the_second_time_is_not_judged() {
         turned(&half, [5.0, -4.0], [-5.0, 4.0]),
         turned(&wide, [0.0, 0.0], [9.0, 0.0]),
     ] {
-        let row = finer("turned", &job, "quits,late");
+        let row = another_time("turned", &job, ["", ""]);
         assert_eq!(row.verdict, Verdict::Match, "{row:?}");
-        let row = finer("turned", &job, "quits,late,dizzy");
-        assert_eq!(lost(&row, "another part"), 3);
+        assert_eq!(lost(&another_time("turned", &job, ["", "dizzy"])), 3);
     }
 }
 

@@ -15,7 +15,6 @@ use crate::corpus::{CaseFile, fnv1a};
 use crate::history::{FORMAT_3, Feature, History};
 use crate::judge::{Analytic, Grade, Reference, Verdict, judge_measured};
 use crate::ledger::{Answer, Ended, Measured, Row, StartFile, StepRow, plain_name, short};
-use crate::mesh::same_surface;
 use crate::protocol::{Body, Failure, JOB, Options, Refuser, Request, Response, Session};
 use crate::suite::{Generated, analytic, digest, hold_to_own_mesh, known_request, read_as, usable};
 
@@ -380,13 +379,13 @@ struct Runner<'a> {
     now: Analytic,
     /// What the kernel said about it last.
     said: Option<Body>,
-    /// How the part in the process was made: what it was opened from, and the edits since then.
+    /// What the process was asked since it got its part: to open it, to edit it and to show it.
     made: Vec<Request>,
     /// Why a finer mesh has failed. No other one is asked for then.
     no_finer: Option<Failure>,
-    /// What the part was when the process ended with it, as the answer has it and as the kernel
-    /// showed it. Nothing once the part is there again.
-    gone: Option<(Analytic, Box<Body>)>,
+    /// What the kernel showed of the part before the process ended with it. Nothing once the
+    /// part is there again.
+    gone: Option<Box<Body>>,
     folder: Folder,
     /// How many files there are in it.
     files: usize,
@@ -429,55 +428,44 @@ impl Runner<'_> {
     }
 
     fn keep_made(&mut self, request: &Request, answer: &Result<Response, Failure>) {
-        if !matches!(answer, Ok(Response::Done { .. })) {
-            return;
+        match (request, answer) {
+            (Request::Open { .. }, Ok(Response::Done { .. })) => self.made.clear(),
+            (Request::Edit { .. }, Ok(Response::Done { .. }))
+            | (Request::Measure { .. }, Ok(Response::Ok { .. })) => {}
+            _ => return,
         }
-        if matches!(request, Request::Open { .. }) {
-            self.made.clear();
-        }
-        if matches!(request, Request::Open { .. } | Request::Edit { .. }) {
-            self.made.push(request.clone());
-        }
+        self.made.push(request.clone());
     }
 
     /// Have the part there again after a finer mesh has ended its process. That mesh is the
-    /// benchmark's own wish and no part of the job, so its steps are done once more in a new
-    /// process. If they do not make the same part there, nobody can say how the job would have
-    /// gone on.
+    /// benchmark's own wish and no part of the job, so a new process gets the same requests once
+    /// more, also those for a mesh, because a kernel may keep one. If its last answer differs in
+    /// anything but the time, this may be another part, and nobody can say how the job would
+    /// have gone on.
     fn ready(&mut self) -> Result<(), Failure> {
-        let Some((part, shown)) = self.gone.take() else {
+        let Some(shown) = self.gone.take() else {
             return Ok(());
         };
-        let (timeout, tol) = (self.config.timeout, &self.config.tolerances);
+        let timeout = self.config.timeout;
         let lost = |what: String| Failure::Lost(format!("the same steps once more: {what}"));
         let started = self.config.adapter.start();
         let mut session = started.map_err(|failure| lost(format!("{failure:?}")))?;
+        let mut last = None;
         for request in &self.made {
-            match session.ask(request, timeout) {
-                Ok(Response::Done { .. }) => {}
+            let looks = matches!(request, Request::Measure { .. });
+            let limit = if looks { patience(timeout) } else { timeout };
+            match session.ask(request, limit) {
+                Ok(Response::Done { .. }) if !looks => {}
+                Ok(answer) if looks => last = Some(answer),
                 other => return Err(lost(format!("{other:?}"))),
             }
         }
-        // As it was asked before. Some kernels work out a volume from the mesh.
-        let deflection = part.deflection(tol);
-        let options = Options {
-            deflection,
-            mesh: true,
+        let same = match last {
+            Some(Response::Ok { body }) => Body { ms: None, ..body } == *shown,
+            _ => false,
         };
-        let body = match session.ask(&Request::Measure { options }, timeout) {
-            Ok(Response::Ok { body }) => body,
-            other => return Err(lost(format!("{other:?}"))),
-        };
-        // A hole on the other side leaves all these numbers as they are, and no test point may be
-        // in it. So it has to be the same surface, as closely as two meshes of one can tell.
-        let close = 2.5f64.mul_add(deflection, tol.strict * shown.bbox.diagonal());
-        let meshes = shown.mesh.as_ref().zip(body.mesh.as_ref());
-        let same =
-            still(&shown, &body) && meshes.is_some_and(|(was, is)| same_surface(was, is, close));
-        let reference = Reference::Analytic(part);
-        let judged = judge_measured(&body, None, &reference, tol, deflection, fnv1a(self.id));
-        if !same || !judged.verdict.reproduced() || judged.grade == Some(Grade::Wrong) {
-            return Err(lost("another part".to_owned()));
+        if !same {
+            return Err(lost("another answer".to_owned()));
         }
         self.session = Some(session);
         Ok(())
@@ -519,6 +507,7 @@ impl Runner<'_> {
             Ok(Response::Ok { body }) => body,
             other => return self.failed(other),
         };
+        let shown = self.made.len();
         let (own, unmeasured) = measured_by(tol, Some(deflection), &body, |options| {
             // One that failed can have taken ten minutes, and the next one would do the same.
             if let Some(failure) = &self.no_finer {
@@ -527,11 +516,17 @@ impl Runner<'_> {
             let Some(session) = &mut self.session else {
                 return Err(Failure::Protocol("the job has ended".to_owned()));
             };
-            let answer = session.ask(&Request::Measure { options }, patience(config.timeout));
+            let request = Request::Measure { options };
+            let answer = session.ask(&request, patience(config.timeout));
             if let Err(failure) = &answer {
                 self.no_finer = Some(failure.clone());
-                self.gone = Some((self.now.clone(), Box::new(body.clone())));
+                // The first look at this part is the last thing to do once more.
+                self.made.truncate(shown);
+                let shown = body.clone();
+                self.gone = Some(Box::new(Body { ms: None, ..shown }));
                 self.session = None;
+            } else {
+                self.made.push(request);
             }
             answer
         });
