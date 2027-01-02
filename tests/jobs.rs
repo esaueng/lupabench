@@ -497,28 +497,42 @@ fn a_part_comes_back_after_every_kind_of_cancel() {
         {"type": "reopen"},
         edit("more", 2.0, 15.0),
     ]);
-    for habit in ["", "deaf", "stubborn"] {
-        let ends = |row: &Row| -> Vec<_> {
-            let steps = row.steps.iter();
-            steps.map(|s| (s.verdict, s.ended)).collect()
-        };
+    let ends = |row: &Row| -> Vec<_> {
+        let steps = row.steps.iter();
+        steps.map(|s| (s.verdict, s.ended)).collect()
+    };
+    for (habit, ended) in [
+        ("", Ended::Kernel),
+        ("deaf", Ended::Restart),
+        ("stubborn", Ended::Restart),
+    ] {
         let sound = run_as("cancelled", &job, habit);
         let row = finer("cancelled", &job, &format!("quits,late,{habit}"));
         assert_eq!(ends(&row), ends(&sound), "{habit}: {row:?}");
+        assert_eq!(row.steps[1].ended, Some(ended), "{habit}");
         assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 7));
     }
+    // The look at the edit that was finished first ends the process. The saved copy is opened
+    // in its place, and not the part with that edit.
+    let mut quick = job.clone();
+    quick["steps"][0] = cancel("quick");
+    quick["steps"][0]["expected"] = answer(15.0);
+    let row = finer("cancelled", &quick, "quits,soon");
+    assert_eq!(ends(&row), ends(&run_as("cancelled", &quick, "")));
+    assert_eq!(row.steps[1].ended, Some(Ended::Finished));
+    assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 7));
 }
 
 #[test]
 fn steps_that_are_done_once_more_take_no_time() {
-    let mut job = job("twice");
+    let mut job = job("timed");
     let slow = json!({"type": "edit", "name": "slow", "features": up("slow", 3.0),
                       "expected": answer(13.0)});
     job["steps"] = json!([slow, {"type": "save"}, edit("more", 2.0, 15.0)]);
     let mut config = config(Suite::Job, "quits,late", Duration::from_secs(20));
     config.adapter.max_stdout = 1 << 20;
     let started = Instant::now();
-    let row = run_with(Suite::Job, "twice", &job, &config);
+    let row = run_with(Suite::Job, "timed", &job, &config);
     assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 4));
     // The slow edit takes three seconds each time.
     assert!(started.elapsed() > Duration::from_secs(6));
@@ -543,47 +557,73 @@ fn a_kernel_that_makes_another_part_the_second_time_is_not_judged() {
     let row = finer("another", &job("another"), "quits,late,hasty");
     assert_eq!(lost(&row, "another part"), 6);
 
-    // Half of the block, which has the same numbers when it is turned round.
-    let half = |high: f64| {
-        json!({
-            "volume": 140.0 * high,
-            "area": (34.0 + 596_f64.sqrt()).mul_add(high, 280.0),
-            "bbox": {"min": [-10, -7, 0], "max": [10, 7, high]},
-            "witnesses": [[[5, -4, 1], true], [[-5, 4, 1], false]],
-            "clearance": 0.4,
-            "shells": 1,
-        })
+    // Two parts that have the same numbers when they are turned round: half of the block, which
+    // its test points tell from the turned one, and one that stands on its wider side.
+    let turned = |corners: &[[f64; 2]], within: [f64; 2], outside: [f64; 2]| {
+        let sides: Vec<_> = (0..corners.len())
+            .map(|i| (corners[i], corners[(i + 1) % corners.len()]))
+            .collect();
+        let around: f64 = sides
+            .iter()
+            .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+            .sum();
+        let twice: f64 = sides
+            .iter()
+            .map(|(a, b)| a[0].mul_add(b[1], -(a[1] * b[0])))
+            .sum();
+        let answer = |high: f64| {
+            json!({
+                "volume": twice / 2.0 * high,
+                "area": around.mul_add(high, twice),
+                "bbox": {"min": [-10, -7, 0], "max": [10, 7, high]},
+                "witnesses": [[[within[0], within[1], 1], true], [[outside[0], outside[1], 1], false]],
+                "clearance": 0.4,
+                "shells": 1,
+            })
+        };
+        let mut part = block("turned");
+        let outer = &mut part["features"][0]["profiles"][0]["profile"]["outer"];
+        let lines = sides.iter();
+        outer["segments"] = lines
+            .map(|(a, b)| json!({"type": "line", "start": a, "end": b}))
+            .collect();
+        let raise = |by: f64, high: f64| json!({"type": "edit", "name": "raise", "features": up("move", by), "expected": answer(high)});
+        let mut job = job("turned");
+        job["start"] = json!({"history": part, "expected": answer(10.0)});
+        job["steps"] = json!([raise(3.0, 13.0), {"type": "save"}, raise(1.0, 14.0)]);
+        job
     };
-    let mut half_block = block("turned");
-    let outer = &mut half_block["features"][0]["profiles"][0]["profile"]["outer"];
-    let corners = [[-10, -7], [10, -7], [10, 7]];
-    let sides =
-        (0..3).map(|i| json!({"type": "line", "start": corners[i], "end": corners[(i + 1) % 3]}));
-    outer["segments"] = sides.collect();
-    let mut turned = job("turned");
-    turned["start"] = json!({"history": half_block, "expected": half(10.0)});
-    let raise = |by: f64, high: f64| json!({"type": "edit", "name": "raise", "features": up("move", by), "expected": half(high)});
-    turned["steps"] = json!([raise(3.0, 13.0), {"type": "save"}, raise(1.0, 14.0)]);
-    let row = finer("turned", &turned, "quits,late");
-    assert_eq!(row.verdict, Verdict::Match, "{row:?}");
-    let row = finer("turned", &turned, "quits,late,dizzy");
-    assert_eq!(lost(&row, "another part"), 3);
+    let half = [[-10.0, -7.0], [10.0, -7.0], [10.0, 7.0]];
+    let wide = [[-10.0, -7.0], [10.0, -7.0], [5.0, 7.0], [-5.0, 7.0]];
+    for job in [
+        turned(&half, [5.0, -4.0], [-5.0, 4.0]),
+        turned(&wide, [0.0, 0.0], [9.0, 0.0]),
+    ] {
+        let row = finer("turned", &job, "quits,late");
+        assert_eq!(row.verdict, Verdict::Match, "{row:?}");
+        let row = finer("turned", &job, "quits,late,dizzy");
+        assert_eq!(lost(&row, "another part"), 3);
+    }
 }
 
-/// Here the program is gone from the disk when it is needed for the third time.
+/// Here the program is gone from the disk when it is needed for the third time. It is a link to
+/// the shell, because a program that was only just written does not always start.
 #[test]
 fn a_kernel_that_does_not_start_again_is_not_judged() {
-    use std::os::unix::fs::PermissionsExt;
-    let (program, mark) = (folder("vanishing"), folder("vanishing.mark"));
-    let _ = std::fs::remove_file(&mark);
+    let [program, script, mark] = ["vanishing", "vanishing.sh", "vanishing.mark"].map(folder);
+    for file in [&program, &mark] {
+        let _ = std::fs::remove_file(file);
+    }
+    std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
     let text = format!(
-        "#!/bin/sh\n[ -e '{0}' ] && rm \"$0\"\n: > '{0}'\nLUPABENCH_TOY_JOB=quits exec '{TOY}'\n",
-        mark.display()
+        "[ -e '{0}' ] && rm '{1}'\n: > '{0}'\nLUPABENCH_TOY_JOB=quits exec '{TOY}'\n",
+        mark.display(),
+        program.display()
     );
-    std::fs::write(&program, text).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&script, text).unwrap();
     let mut config = config(Suite::Job, "", Duration::from_secs(20));
-    config.adapter = Adapter::new(vec![program.display().to_string()]);
+    let command = [&program, &script].map(|path| path.display().to_string());
+    config.adapter = Adapter::new(command.to_vec());
     let row = run_with(Suite::Job, "vanishing", &job("vanishing"), &config);
     assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{row:?}");
     let cause = row.cause.as_deref().unwrap();

@@ -15,6 +15,7 @@ use crate::corpus::{CaseFile, fnv1a};
 use crate::history::{FORMAT_3, Feature, History};
 use crate::judge::{Analytic, Grade, Reference, Verdict, judge_measured};
 use crate::ledger::{Answer, Ended, Measured, Row, StartFile, StepRow, plain_name, short};
+use crate::mesh::same_surface;
 use crate::protocol::{Body, Failure, JOB, Options, Refuser, Request, Response, Session};
 use crate::suite::{Generated, analytic, digest, hold_to_own_mesh, known_request, read_as, usable};
 
@@ -383,8 +384,9 @@ struct Runner<'a> {
     made: Vec<Request>,
     /// Why a finer mesh has failed. No other one is asked for then.
     no_finer: Option<Failure>,
-    /// What the part was when the process ended with it, as long as it is not there again.
-    gone: Option<Analytic>,
+    /// What the part was when the process ended with it, as the answer has it and as the kernel
+    /// showed it. Nothing once the part is there again.
+    gone: Option<(Analytic, Box<Body>)>,
     folder: Folder,
     /// How many files there are in it.
     files: usize,
@@ -443,7 +445,7 @@ impl Runner<'_> {
     /// process. If they do not make the same part there, nobody can say how the job would have
     /// gone on.
     fn ready(&mut self) -> Result<(), Failure> {
-        let Some(part) = self.gone.take() else {
+        let Some((part, shown)) = self.gone.take() else {
             return Ok(());
         };
         let (timeout, tol) = (self.config.timeout, &self.config.tolerances);
@@ -466,8 +468,12 @@ impl Runner<'_> {
             Ok(Response::Ok { body }) => body,
             other => return Err(lost(format!("{other:?}"))),
         };
-        // A hole on the other side leaves all these numbers as they are, so the part is judged too.
-        let same = self.said.as_ref().is_some_and(|said| still(said, &body));
+        // A hole on the other side leaves all these numbers as they are, and no test point may be
+        // in it. So it has to be the same surface, as closely as two meshes of one can tell.
+        let close = 2.5f64.mul_add(deflection, tol.strict * shown.bbox.diagonal());
+        let meshes = shown.mesh.as_ref().zip(body.mesh.as_ref());
+        let same =
+            still(&shown, &body) && meshes.is_some_and(|(was, is)| same_surface(was, is, close));
         let reference = Reference::Analytic(part);
         let judged = judge_measured(&body, None, &reference, tol, deflection, fnv1a(self.id));
         if !same || !judged.verdict.reproduced() || judged.grade == Some(Grade::Wrong) {
@@ -524,7 +530,7 @@ impl Runner<'_> {
             let answer = session.ask(&Request::Measure { options }, patience(config.timeout));
             if let Err(failure) = &answer {
                 self.no_finer = Some(failure.clone());
-                self.gone = Some(self.now.clone());
+                self.gone = Some((self.now.clone(), Box::new(body.clone())));
                 self.session = None;
             }
             answer

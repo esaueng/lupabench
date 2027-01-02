@@ -16,9 +16,9 @@
 //! `blind`, `mute`, `dazed` and `faint` no longer show their part once they have refused an edit,
 //! `restless` spoils its part when it saves it, `uneasy` does so by less than a millionth,
 //! `worn` writes a file that is a bit off. With `quits`, `hangs` and `floods` it ends, takes
-//! for ever or says far too much when it is asked for a finer mesh, and with `late` only once
-//! it has saved a part that it had edited. `hasty` does an edit twice when nobody has looked
-//! at the part before, and `dizzy` turns the part round then.
+//! for ever or says far too much when it is asked for a finer mesh: with `soon` only once it has
+//! edited its part, and with `late` only once it has saved it after that. `hasty` does an edit
+//! twice when nobody has looked at the part before, and `dizzy` turns the part round then.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -287,7 +287,8 @@ impl Job {
     /// Show the part. It is flat, so nobody would ask for a finer mesh. With a volume that is
     /// not quite that of the mesh they do.
     fn show(&mut self, options: Options, response: Response) -> Response {
-        let finer = options.deflection < self.coarsest / 3.0 && (self.stage == 2 || !habit("late"));
+        let waits = habit("soon") && self.stage == 0 || habit("late") && self.stage < 2;
+        let finer = options.deflection < self.coarsest / 3.0 && !waits;
         self.coarsest = self.coarsest.max(options.deflection);
         self.seen = true;
         if finer && habit("quits") {

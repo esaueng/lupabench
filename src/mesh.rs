@@ -359,6 +359,25 @@ pub struct Indexed {
 
 const LEAF: usize = 8;
 
+/// Whether two meshes show the same surface: each corner and the middle of each triangle of the
+/// one lies so close to the other, and the other way round. A hole shows by the middles of its
+/// walls, because their corners all lie in the faces around it. No point is left to chance.
+#[must_use]
+pub fn same_surface(a: &Mesh, b: &Mesh, within: f64) -> bool {
+    if a == b {
+        return true;
+    }
+    let (a, b) = (Indexed::new(a), Indexed::new(b));
+    let lies_on = |one: &Indexed, other: &Indexed| {
+        one.triangles.iter().all(|t| {
+            let middle = scale(add(add(t[0], t[1]), t[2]), 1.0 / 3.0);
+            let mut points = t.iter().chain(std::iter::once(&middle));
+            points.all(|p| other.distance(*p) <= within)
+        })
+    };
+    lies_on(&a, &b) && lies_on(&b, &a)
+}
+
 /// Ray directions for the parity test: three fixed unit vectors in no axis
 /// plane, so rays seldom run along an edge or face of an axis-aligned part.
 const RAYS: [P3; 3] = [
@@ -739,6 +758,53 @@ mod tests {
         for p in index.sample(&mut rng, 200) {
             assert!(index.distance(p) < 1e-12);
         }
+    }
+
+    /// A plate with a square hole through it, which has its middle here.
+    fn plate(at: f64) -> Mesh {
+        let ring = [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 10.0],
+            [0.0, 10.0],
+            [at - 1.0, 4.0],
+            [at + 1.0, 4.0],
+            [at + 1.0, 6.0],
+            [at - 1.0, 6.0],
+        ];
+        let corners = [0.0, 2.0].map(|z| ring.map(|[x, y]| [x, y, z]));
+        let mut indices = Vec::new();
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            for z in [0, 8] {
+                indices.extend([z + i, z + j, z + 4 + j, z + i, z + 4 + j, z + 4 + i]);
+            }
+            for side in [0, 4] {
+                let (i, j) = (side + i, side + j);
+                indices.extend([i, j, 8 + j, i, 8 + j, 8 + i]);
+            }
+        }
+        Mesh {
+            positions: corners.into_iter().flatten().flatten().collect(),
+            indices,
+        }
+    }
+
+    #[test]
+    fn a_hole_in_another_place_is_another_surface() {
+        // The corners of the one all lie on the other, and each area is the same.
+        let (here, there) = (plate(5.0), plate(15.0));
+        let index = Indexed::new(&there);
+        let corners = here.positions.as_chunks::<3>().0;
+        assert!(corners.iter().all(|p| index.distance(*p) < 1e-12));
+        assert!(!same_surface(&here, &there, 0.1));
+        assert!(!same_surface(&there, &here, 0.1));
+        // The same one in other triangles, and one that is a bit off.
+        assert!(same_surface(&here, &apart(&here), 1e-9));
+        assert!(same_surface(&here, &plate(5.05), 0.1));
+        assert!(!same_surface(&here, &plate(5.2), 0.1));
+        assert!(!same_surface(&here, &Mesh::default(), 0.1));
+        assert!(!same_surface(&Mesh::default(), &here, 0.1));
     }
 
     /// The same triangles, none of which shares a vertex.
