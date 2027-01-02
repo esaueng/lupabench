@@ -119,7 +119,7 @@ class Sorting(unittest.TestCase):
             self.assertTrue(self.chosen(*some).startswith(self.chosen(*some[:n])))
 
     def test_nobody_is_blamed_for_a_file_at_fault(self):
-        """And what a kernel finds in its own files counts nowhere."""
+        """Nor praised for one that nobody else can read, such as two of those that c reads. And what a kernel finds in its own files counts nowhere."""
         right, wrong = start_files.RIGHT, "refused"
         made = {
             "one": dict(a=("good", [right, right, right]), b=("usable", [wrong, right, right])),
@@ -128,7 +128,7 @@ class Sorting(unittest.TestCase):
         }
         parts = {name: dict(files={k: dict(state=state, read=dict(zip("abc", found))) for k, (state, found) in files.items()}) for name, files in made.items()}
         text = "\n".join(start_files.read(dict(parts=parts, kernels=[dict(name=name, same=[name]) for name in "abc"])))
-        for line in ("| a | 2 of 3 ¹ | 0 of 1 | – | 0 of 1 (0.0%) |", "| b | 1 of 3 | 1 of 1 ¹ | – | 1 of 2 (50.0%) |", "| c | 2 of 3 | 1 of 1 | – | 3 of 3 (100.0%) |", "Broken files are not in this table: 1."):
+        for line in ("| a | 2 of 3 ¹ | 0 of 1 | – | 0 of 1 (0.0%) |", "| b | 1 of 3 | 1 of 1 ¹ | – | 1 of 2 (50.0%) |", "| c | 2 of 3 | 1 of 1 | – | 1 of 1 (100.0%) |", "Broken files are not in this table: 1."):
             self.assertIn(line, text)
 
     def test_two_versions_are_one_kernel(self):
@@ -292,7 +292,8 @@ class Whole(unittest.TestCase):
         """The one of these has no jobs at all, and the other one saves no files."""
         done = self.run_with(("toy", TOOLS[1]), self.kernel("other"), self.mute("none"), self.mute("unsaved"), designs=self.designs[:1])
         self.assertIn("The adapter of none and unsaved takes no jobs or saves no files", done.stdout)
-        self.assertIn("| toy | 1 of 1 | 1 of 1 ¹ | 1 of 1 (100.0%) |", done.stdout)
+        # With two kernels there is no third one to say whether a file is good.
+        self.assertIn("| toy | 1 of 1 | 1 of 1 ¹ | – |", done.stdout)
         report = json.loads((self.folder / "out/start-files.json").read_bytes())
         self.assertEqual(([k["name"] for k in report["kernels"]], report["idle"]), (["other", "toy"], ["none", "unsaved"]))
 
