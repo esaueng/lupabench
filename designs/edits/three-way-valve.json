@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "three-way-valve",
+ "alone": [],
+ "row": [
+  {"edit": "sharp"},
+  {"edit": "bigger-screws", "share": 0.25},
+  {"edit": "sharp", "back": true},
+  {"edit": "no-drain"},
+  {"edit": "deeper-seals", "share": -1},
+  {"edit": "no-label"},
+  {"edit": "no-drain", "back": true},
+  {"edit": "no-label", "back": true},
+  {"edit": "bigger-screws"},
+  {"edit": "sharp"}
+ ]
+}

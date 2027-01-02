@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "tapped-plate",
+ "alone": [],
+ "row": [
+  {"edit": "deeper-pocket"},
+  {"edit": "no-slots"},
+  {"edit": "moved-pins"},
+  {"edit": "no-slots", "back": true},
+  {"edit": "no-pocket"},
+  {"edit": "bigger-pins", "share": 0.5},
+  {"edit": "no-pocket", "back": true},
+  {"edit": "tighter-pocket"},
+  {"edit": "no-slots"},
+  {"edit": "bigger-pins"}
+ ]
+}

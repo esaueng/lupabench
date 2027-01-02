@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "chain-sprocket",
+ "alone": [],
+ "row": [
+  {"edit": "smaller-lights", "share": -0.5},
+  {"edit": "sharp-foot"},
+  {"edit": "no-lights"},
+  {"edit": "deeper-bolts"},
+  {"edit": "no-lights", "back": true},
+  {"edit": "sharp-foot", "back": true},
+  {"edit": "rounder-foot", "share": -1},
+  {"edit": "smaller-lights", "share": 0.5},
+  {"edit": "rounder-foot"},
+  {"edit": "deeper-bolts", "share": 0.5}
+ ]
+}

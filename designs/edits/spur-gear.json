@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "spur-gear",
+ "alone": [],
+ "row": [
+  {"edit": "bigger-holes", "share": -0.25},
+  {"edit": "longer-hub", "share": -1},
+  {"edit": "no-holes"},
+  {"edit": "no-key"},
+  {"edit": "no-holes", "back": true},
+  {"edit": "longer-hub", "share": 0.25},
+  {"edit": "no-key", "back": true},
+  {"edit": "bigger-holes", "share": -1},
+  {"edit": "no-key"},
+  {"edit": "no-holes"}
+ ]
+}

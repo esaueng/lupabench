@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "cabinet-door",
+ "alone": [],
+ "row": [
+  {"edit": "bigger-hinge-pins"},
+  {"edit": "deeper-sign"},
+  {"edit": "no-lock"},
+  {"edit": "no-sign"},
+  {"edit": "no-lock", "back": true},
+  {"edit": "bigger-hinge-pins", "share": 0.25},
+  {"edit": "no-sign", "back": true},
+  {"edit": "no-lock"},
+  {"edit": "no-sign"},
+  {"edit": "bigger-hinge-pins", "share": -0.5}
+ ]
+}

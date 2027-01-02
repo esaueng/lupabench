@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "cell-holder",
+ "alone": [],
+ "row": [
+  {"edit": "lower", "share": -1},
+  {"edit": "no-channel"},
+  {"edit": "rounder", "share": -1},
+  {"edit": "no-channel", "back": true},
+  {"edit": "deeper-heads", "share": 0.25},
+  {"edit": "bigger-screws", "share": 0.5},
+  {"edit": "lower", "share": 0.5},
+  {"edit": "deeper-heads", "share": 0.5},
+  {"edit": "bigger-screws"},
+  {"edit": "rounder", "share": -0.5}
+ ]
+}

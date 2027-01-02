@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "three-belt-pulley",
+ "alone": [],
+ "row": [
+  {"edit": "deeper-key", "share": 0.25},
+  {"edit": "bigger-screws", "share": 0.25},
+  {"edit": "smaller-holes", "share": 0.5},
+  {"edit": "no-holes"},
+  {"edit": "no-screws"},
+  {"edit": "no-holes", "back": true},
+  {"edit": "sharp-hub"},
+  {"edit": "no-screws", "back": true},
+  {"edit": "bigger-screws", "share": -0.5},
+  {"edit": "sharp-hub", "back": true}
+ ]
+}

@@ -134,6 +134,13 @@ def readings(parts, reader, writer, *states):
     return [file["read"][reader] for file in files if file["state"] in states]
 
 
+def confirmed(parts, reader, writer, own):
+    """What a kernel found in the files of another one in which a third one finds the part. `own` has the names that are the same kernel as each."""
+    files = [part["files"][writer] for part in parts.values() if writer in part["files"]]
+    third = lambda file: any(what == RIGHT for name, what in file["read"].items() if name not in (*own[reader], *own[writer]))
+    return [file["read"][reader] for file in files if file["state"] in USABLE and third(file)]
+
+
 def written(report):
     names, parts = [k["name"] for k in report["kernels"]], report["parts"]
     rows = [["Files from", "Parts built right", "Saved", *(state.capitalize() for state in STATES), "Jobs start from"]]
@@ -150,17 +157,17 @@ def written(report):
 
 
 def read(report):
-    """Who reads whose files. What a kernel finds in its own is marked, and is not in the last column. That one has only files that somebody else
-    finds the part in, so no kernel is blamed for a file that may be at fault."""
-    kernels, parts = report["kernels"], report["parts"]
+    """Who reads whose files. What a kernel finds in its own is marked, and is not in the last column. That one has only files that a third kernel
+    finds the part in, so nobody is blamed for a file that may be at fault, or praised for one that nobody else can read."""
+    kernels, parts, same = report["kernels"], report["parts"], {k["name"]: k["same"] for k in report["kernels"]}
     right = lambda some: sum(one == RIGHT for one in some)
     share = lambda some: f"{right(some):,} of {len(some):,}" if some else "–"
-    rows = [["Read by", *(f"Files from {k['name']}" for k in kernels), "Of those of others that jobs can start from"]]
+    rows = [["Read by", *(f"Files from {k['name']}" for k in kernels), "Of those of others that a third kernel reads"]]
     for reader in kernels:
         seen = lambda writer, *states: readings(parts, reader["name"], writer["name"], *states)
         own = {k["name"]: " ¹" for k in kernels if k["name"] in reader["same"]}
         cells = [(share(seen(k, *SOUND)), own.get(k["name"], "")) for k in kernels]
-        others = [one for k in kernels if k["name"] not in own for one in seen(k, *USABLE)]
+        others = [one for k in kernels if k["name"] not in own for one in confirmed(parts, reader["name"], k["name"], same)]
         total = f"{share(others)} ({percent(right(others) / len(others))})" if others else "–"
         rows.append([reader["name"], *(cell + (mark if cell != "–" else "") for cell, mark in cells), total])
     notes = ["¹ It reads files of its own. That proves nothing, so they are not in the last column."]

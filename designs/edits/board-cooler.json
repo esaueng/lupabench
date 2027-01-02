@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "board-cooler",
+ "alone": [],
+ "row": [
+  {"edit": "no-probe"},
+  {"edit": "taller-fins"},
+  {"edit": "sharp-pad"},
+  {"edit": "no-probe", "back": true},
+  {"edit": "bigger-screws", "share": -0.25},
+  {"edit": "sharp-pad", "back": true},
+  {"edit": "bigger-screws", "share": 0.5},
+  {"edit": "sharp-pad"},
+  {"edit": "taller-fins", "share": -0.25},
+  {"edit": "no-probe"}
+ ]
+}
