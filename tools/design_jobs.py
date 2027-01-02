@@ -128,13 +128,14 @@ def after(answer, taken, more, points, near):
 # Jobs.
 
 
-def jobs(doc, plan, answers, file):
-    """The jobs of a design by task. All but the first start from its STEP file, of which `file` is the SHA-256. Without one they are missing."""
+def jobs(doc, plan, answers, file, by=None):
+    """The jobs of a design by task. All but the first start from its STEP file, of which `file` is the SHA-256. Without one they are missing.
+    `by` is the kernel that wrote it, if that is known."""
     name, edits, parts = doc["id"], plan["edits"], answers["parts"]
     states = [name, *(f"{name}--{'--'.join(edits[:k])}" for k in range(1, len(edits) + 1))]
     answer = lambda state: expected(parts[state])
     given = stages(doc, plan)
-    imported = dict(file=file, expected=answer(name))
+    imported = dict(file=file, expected=answer(name)) | (dict(by=by) if by else {})
     change = plan["rebuild"]["id"]
 
     def edit(before, k, state):
@@ -166,9 +167,9 @@ def jobs(doc, plan, answers, file):
     yield "cancel", imported, [cancel(doc, name)]
 
 
-def documents(doc, plan, answers, file, more=None):
-    """Each job with its id, as a file has it. `file` has the bytes of the STEP file of the design, if there is one."""
-    for task, start, steps in jobs(doc, plan, answers, file and hashlib.sha256(file).hexdigest()):
+def documents(doc, plan, answers, file, by=None, more=None):
+    """Each job with its id, as a file has it. `file` has the bytes of the STEP file of the design, if there is one, and `by` names its writer."""
+    for task, start, steps in jobs(doc, plan, answers, file and hashlib.sha256(file).hexdigest(), by):
         key = f"{doc['id']}--{task}"
         parameters = dict(design=doc["id"], family=doc["family"], task=task, steps=len(doc["steps"])) | (more or {})
         # A history goes by the name of its job.

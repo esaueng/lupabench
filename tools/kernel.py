@@ -438,6 +438,15 @@ def trial(kernels, args):
     return subprocess.run([sys.executable, "-B", "tools/trial.py", *map(str, words)], cwd=ROOT).returncode
 
 
+def files(kernels, args):
+    """Have several kernels save the designs as STEP files, and every other one read them."""
+    chosen, words = newest({name: find(kernels, name) for name in named(kernels, args)}, args)
+    for name, entry, _ in chosen:
+        words += ["--kernel", name, home(name) / entry["adapter"]]
+    words = [*(args.designs or sorted(ROOT.glob("designs/*.json"))), *words, "--output", "results/start-files"]
+    return subprocess.run([sys.executable, "-B", "tools/start_files.py", *map(str, words)], cwd=ROOT).returncode
+
+
 def matrix(kernels, args):
     """For each list of pools the kernels that have one, as outputs of a workflow step. Every
     job of a run has to test the same commit, so each branch is looked up once."""
@@ -474,6 +483,7 @@ def main():
         ("compare", "run several kernels on the same cases, and put the results side by side"),
         ("wasm", "compare the WebAssembly builds of several kernels with their desktop builds"),
         ("trial", "take the designs through the whole path with several kernels, on the desktop and in a browser"),
+        ("files", "save the designs as STEP files with several kernels, and have every other one read them"),
         ("speed", "compare speed and memory with those of an older build"),
         ("fetch", "fetch a kernel into .lupabench"),
         ("build", "fetch a kernel and build its adapter"),
@@ -487,16 +497,18 @@ def main():
         if name == "matrix":
             c.add_argument("--kernel", help="only this one")
             c.add_argument("lists", nargs="+", metavar="OUTPUT=POOL,POOL")
-        elif name in ("compare", "wasm", "trial"):
+        elif name in ("compare", "wasm", "trial", "files"):
             c.add_argument("kernels", nargs="*", metavar="KERNEL[@REF]", help="all of them if none is named")
             c.add_argument("--jobs", type=int, default=4, help="how many cases run at once")
             if name == "trial":
                 c.add_argument("--rounds", type=int, default=3, help="how often everything runs, for the times")
+            elif name == "files":
+                c.add_argument("--designs", nargs="+", type=lambda path: Path(path).resolve(), metavar="DESIGN", help="in place of those in designs/")
             else:
                 compared = GENERATED if name == "wasm" else (*(p for p in GENERATED if p not in ASKED), *ABC, *IMPORTS)
                 c.add_argument("--pools", nargs="+", default=compared, choices=compared, metavar="POOL")
                 c.add_argument("--parts", type=int, default=100, help="how many to time. With 0 nothing is timed")
-            if name != "compare":
+            if name in ("wasm", "trial"):
                 hosts = ("node", "chrome", "firefox")
                 few = "*" if name == "trial" else "+"
                 c.add_argument("--hosts", nargs=few, default=hosts, choices=hosts, metavar="HOST", help="node, chrome, firefox")
@@ -537,6 +549,8 @@ def main():
             sys.exit(wasm(kernels, args))
         if args.command == "trial":
             sys.exit(trial(kernels, args))
+        if args.command == "files":
+            sys.exit(files(kernels, args))
         entry = find(kernels, args.kernel)
         if args.command == "run":
             sys.exit(run(args.kernel, entry, args))

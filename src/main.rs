@@ -119,6 +119,7 @@ fn config(args: &Args) -> Result<Config, String> {
     }
     Ok(Config {
         adapter: Adapter::parse(args.need("adapter")?)?,
+        kernel: None,
         reference_adapter: args
             .get("reference-adapter")
             .map(Adapter::parse)
@@ -195,6 +196,7 @@ fn run(args: &Args) -> Result<ExitCode, String> {
     } else {
         experiment::pin_if_possible(&mut config.adapter)?
     };
+    config.kernel = Some(kernel.name.clone());
     let cases = &selection.files;
     let suite_kind = selection.inputs.as_ref().map(|i| i.suite);
     eprintln!(

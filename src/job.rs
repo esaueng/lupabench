@@ -14,7 +14,7 @@ use crate::case::{
 use crate::corpus::{CaseFile, fnv1a};
 use crate::history::{FORMAT_3, Feature, History};
 use crate::judge::{Analytic, Grade, Reference, Verdict, judge_measured};
-use crate::ledger::{Answer, Ended, Measured, Row, StepRow, short};
+use crate::ledger::{Answer, Ended, Measured, Row, StartFile, StepRow, plain_name, short};
 use crate::protocol::{Body, Failure, JOB, Options, Refuser, Request, Response, Session};
 use crate::suite::{Generated, analytic, digest, hold_to_own_mesh, known_request, read_as, usable};
 
@@ -39,6 +39,8 @@ struct Start {
     history: Option<History>,
     /// Or the SHA-256 of a STEP file, which lies beside the job under its name.
     file: Option<String>,
+    /// The kernel that wrote that file, by the name that its adapter gives.
+    by: Option<String>,
     expected: Analytic,
 }
 
@@ -136,6 +138,8 @@ struct Document {
 /// A job that has been checked, with no kernel.
 pub(crate) struct Job {
     open: Request,
+    /// Who wrote the file that it starts from, if the job says so.
+    by: Option<String>,
     start: Analytic,
     steps: Vec<Step>,
 }
@@ -167,9 +171,22 @@ fn on_part(id: &str, features: &[Feature]) -> History {
 /// Read a job and check that it makes sense.
 pub(crate) fn load(file: &CaseFile, config: &Config) -> Result<Job, String> {
     let job: Document = read_as(file)?;
-    if job.format != JOB_FORMAT || job.id != file.id || job.steps.is_empty() {
+    // Without a step a job asks only whether the kernel reads the file.
+    let only_reads = job.steps.is_empty() && job.start.file.is_some();
+    if job.format != JOB_FORMAT || job.id != file.id || (job.steps.is_empty() && !only_reads) {
         return Err("invalid job".into());
     }
+    // The reports print the name, so it must not be free text.
+    let plain = |c: char| c.is_ascii_alphanumeric() || " ._-".contains(c);
+    if let Some(by) = &job.start.by
+        && (job.start.file.is_none()
+            || plain_name(by).is_empty()
+            || by.len() > 40
+            || !by.chars().all(plain))
+    {
+        return Err("bad name of the kernel that wrote the file".into());
+    }
+    let by = job.start.by;
     if config.reference_adapter.is_none() {
         return Err("missing reference adapter".into());
     }
@@ -246,6 +263,7 @@ pub(crate) fn load(file: &CaseFile, config: &Config) -> Result<Job, String> {
     }
     Ok(Job {
         open,
+        by,
         start,
         steps: job.steps,
     })
@@ -284,6 +302,7 @@ pub(crate) fn of_refusal(
             history: Some(history),
             files: Vec::new(),
         },
+        by: None,
         start,
         steps: vec![
             Step::Refuse {
@@ -828,6 +847,18 @@ fn near(before: &Body, after: &Body, share: f64) -> bool {
         && before.bbox.max_bound_difference(&after.bbox) <= share * before.bbox.diagonal()
 }
 
+/// Who wrote the file, if it is known whose it is. A kernel that said its name when the run began
+/// need not say it again.
+fn start_file(by: String, config: &Config, hello: &Result<Response, Failure>) -> Option<StartFile> {
+    let now = match hello {
+        Ok(Response::Hello { kernel, .. }) => Some(kernel),
+        _ => None,
+    };
+    let kernel = config.kernel.as_ref().or(now)?;
+    let own = plain_name(&by) == plain_name(kernel);
+    Some(StartFile { by, own })
+}
+
 /// Run a job up to its first wrong step.
 pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluated {
     let id = out.row.id.clone();
@@ -839,12 +870,15 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
     let later: usize = job.steps.iter().map(|step| step.features().len()).sum();
     out.row.features = first + later;
     out.row.planned = Some(job.steps.len());
+    let hello = config.adapter.call(&Request::Hello, config.timeout);
+    out.row.start_file = job.by.and_then(|by| start_file(by, config, &hello));
     let mut without = |mut row: Row| {
         row.features = out.row.features;
         row.planned = out.row.planned;
+        row.start_file = out.row.start_file.take();
         out.row = row;
     };
-    let can = match config.adapter.call(&Request::Hello, config.timeout) {
+    let can = match hello {
         Ok(Response::Hello { jobs, .. }) => jobs,
         other => {
             without(failed(&id, other, started));

@@ -102,8 +102,7 @@ pub(crate) fn headline(ledger: &Ledger) -> Option<String> {
     let ends = count(ledger.rows.iter().map(End::of_job));
     let (planned, right) = (ledger.rows.len(), ends[End::Right as usize]);
     let judged = planned - ends[End::NotJudged as usize];
-    #[allow(clippy::cast_precision_loss)]
-    let share = |all: usize| 100.0 * right as f64 / all.max(1) as f64;
+    let share = |all| percent(right, all);
     let mut s = format!(
         "**Jobs completed: {:.1}%** ({right} of {judged}). A job is completed when its part is right after every step.",
         share(judged)
@@ -116,7 +115,38 @@ pub(crate) fn headline(ledger: &Ledger) -> Option<String> {
             share(planned)
         );
     }
+    let of_others = ledger.rows.iter().filter(|row| !reads_its_own(row));
+    let others = count(of_others.map(End::of_job));
+    let all: usize = others.iter().sum();
+    if all < planned {
+        let right = others[End::Right as usize];
+        let judged = all - others[End::NotJudged as usize];
+        let _ = write!(
+            s,
+            "\n\n**{} jobs start from a file that this kernel wrote itself.** A mistake can cancel itself out there, so they say less. ",
+            planned - all
+        );
+        if judged == 0 {
+            s.push_str("There are no others that could be judged.");
+        } else {
+            let share = percent(right, judged);
+            let _ = write!(
+                s,
+                "Of the others {share:.1}% are completed ({right} of {judged})."
+            );
+        }
+    }
     Some(s + "\n\n")
+}
+
+/// Whether a job starts from a file that the kernel under test wrote.
+fn reads_its_own(row: &Row) -> bool {
+    row.start_file.as_ref().is_some_and(|file| file.own)
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn percent(part: usize, all: usize) -> f64 {
+    100.0 * part as f64 / all.max(1) as f64
 }
 
 /// A table with a row for each group, and a column for each way in which any of them came out.
@@ -155,6 +185,7 @@ pub(crate) fn section(ledger: &Ledger) -> String {
                 let _ = writeln!(s, "| {text} | {} |", ends[end as usize]);
             }
         }
+        writers(&mut s, ledger);
         progress(&mut s, ledger);
         first_failures(&mut s, ledger);
     }
@@ -162,6 +193,29 @@ pub(crate) fn section(ledger: &Ledger) -> String {
         times(&mut s, ledger);
     }
     s
+}
+
+/// The jobs by the kernel that wrote the file that they start from.
+fn writers(s: &mut String, ledger: &Ledger) {
+    let mut found: BTreeMap<(&str, bool), Vec<End>> = BTreeMap::new();
+    for row in &ledger.rows {
+        if let Some(file) = &row.start_file {
+            let of = found.entry((&file.by, file.own)).or_default();
+            of.push(End::of_job(row));
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let groups: Vec<_> = found
+        .into_iter()
+        .map(|((by, own), ends)| {
+            let itself = if own { " (this kernel itself)" } else { "" };
+            (format!("{by}{itself}"), count(ends.into_iter()))
+        })
+        .collect();
+    s.push_str("\n### Who wrote the files that they start from\n");
+    table(s, ["Kernel", "Jobs"], &groups);
 }
 
 /// How far the jobs came, and which edits are hard.
@@ -312,7 +366,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::ledger::{Answer, MustRefuse, RunInfo};
+    use crate::ledger::{Answer, MustRefuse, RunInfo, StartFile};
     use Verdict::{Match, MatchLoose, Mismatch, ReferenceInvalid, Refused, UnsupportedFeature};
 
     type Came = (Verdict, Option<Grade>);
@@ -403,6 +457,41 @@ mod tests {
         ] {
             assert!(!text.contains(no), "{no}\n{text}");
         }
+    }
+
+    #[test]
+    fn a_file_of_its_own_is_marked() {
+        let from = |name, by: &str, own, ends: &[Came]| {
+            let by = by.to_owned();
+            Row {
+                start_file: Some(StartFile { by, own }),
+                ..job(&id(name, false), ends)
+            }
+        };
+        let right = [GOOD, GOOD, GOOD, GOOD];
+        let rows = vec![
+            from("a", "mine", true, &right),
+            from("b", "mine", true, &right),
+            from("c", "other", false, &right),
+            from("d", "other", false, &[BAD]),
+            from("e", "third", false, &[GOOD, (ReferenceInvalid, None)]),
+            // It starts from a history.
+            job(&id("f", false), &[BAD]),
+        ];
+        let text = report(rows.clone());
+        for line in [
+            "**Jobs completed: 60.0%** (3 of 5).",
+            "**2 jobs start from a file that this kernel wrote itself.** A mistake can cancel itself out there, so they say less. Of the others 33.3% are completed (1 of 3).\n",
+            "| Kernel | Jobs | Right | Wrong | Not judged |\n|---|---:|---:|---:|---:|\n| mine (this kernel itself) | 2 | 2 | 0 | 0 |\n| other | 2 | 1 | 1 | 0 |\n| third | 1 | 0 | 0 | 1 |\n",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+        let text = report(rows[..2].to_vec());
+        assert!(text.contains(" There are no others that could be judged.\n"));
+        // Without such a file there is nothing to say, and without a writer there is no table.
+        let text = report(rows[2..].to_vec());
+        assert!(!text.contains("wrote itself") && text.contains("### Who wrote"));
+        assert!(!report(rows[5..].to_vec()).contains("wrote"));
     }
 
     #[test]

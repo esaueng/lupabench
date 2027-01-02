@@ -19,7 +19,8 @@ The [trial](trial.md) takes real parts through such jobs. The [protocol](protoco
    {"type": "reopen"}]}
 ```
 
-It starts with a `history`, or with a `file`: the SHA-256 of the STEP file that lies beside the job under the same name.
+It starts with a `history`, or with a `file`: the SHA-256 of the STEP file that lies beside the job under the same name. Beside `file`, `by` can name the kernel that wrote it, as its adapter does. Then
+a kernel that reads [its own file](start-files.md#a-kernel-that-reads-its-own-file-is-marked) is marked. A job with a file and no steps asks only whether the kernel reads the right part.
 
 | Step | What happens | It is right when |
 |---|---|---|
@@ -46,6 +47,7 @@ the kernel's own mesh. LupaBench checks the whole job before a kernel sees it.
 `summary.md` begins with the share of **jobs completed**. A job is completed when its part is right after every step. Then follow:
 
 - **How each job ended,** best first: completed, close, refused, out of time, crashed, wrong. A job with a part that was only close to the answer is not completed, and it is not wrong either.
+- **Who wrote the files** that the jobs start from, if they say so. When some are the kernel's own, the share of completed jobs is given again without them.
 - **How far the jobs came:** how many reached each step, and how they came out of it.
 - **The edits by what they ask for,** such as `move_faces`. That shows what a kernel finds hard.
 - **Where a job stopped being right:** the step, its name and what was wrong. When the part was only close there, the step that ended the job follows. The report names up to 40 jobs, and `ledger.json` has all. Held-out jobs are only counted.

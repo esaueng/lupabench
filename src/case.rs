@@ -67,6 +67,9 @@ pub fn load(id: &str, text: &str) -> Result<Case, ReadError> {
 pub struct Config {
     /// The kernel under test.
     pub adapter: Adapter,
+    /// What it called itself when the run began, if it was asked. A job that it does not even
+    /// greet may start from a file of its own.
+    pub kernel: Option<String>,
     /// The reference reader for STEP references (by default the kernel
     /// under test, which the ledger then marks as self-read).
     pub reference_adapter: Option<Adapter>,
@@ -104,6 +107,7 @@ pub(crate) fn row(id: &str, verdict: Verdict, cause: Option<String>, started: In
         result: None,
         steps: Vec::new(),
         planned: None,
+        start_file: None,
         features: 0,
         ms: started.elapsed().as_secs_f64() * 1000.0,
     }
