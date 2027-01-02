@@ -202,12 +202,15 @@ fn progress(s: &mut String, ledger: &Ledger) {
     }
 }
 
-/// The step that each job was not right after, by name. A held-out job is only counted.
+/// The first step that each job was not right after, by name. When the part was only close there,
+/// and a later step ended the job, that one follows. A held-out job is only counted.
 fn first_failures(s: &mut String, ledger: &Ledger) {
     let found = ledger.rows.iter().filter_map(|row| {
         let wrong = |step: &&StepRow| End::of_step(step) != End::Right;
-        let n = row.steps.iter().position(|step| wrong(&step))?;
-        Some((row, n, &row.steps[n]))
+        let first = row.steps.iter().position(|step| wrong(&step))?;
+        let last = row.steps.len() - 1;
+        let ended = last > first && End::of_step(&row.steps[last]) > End::Close;
+        Some((row, [Some(first), ended.then_some(last)]))
     });
     let (hidden, shown): (Vec<_>, Vec<_>) = found.partition(|(row, ..)| is_holdout(&row.id));
     if hidden.len() + shown.len() == 0 {
@@ -217,11 +220,15 @@ fn first_failures(s: &mut String, ledger: &Ledger) {
     if !shown.is_empty() {
         s.push_str("| Job | Step | Name | What happened |\n|---|---|---|---|\n");
     }
-    for (row, n, step) in shown.iter().take(NAMED) {
+    let lines = shown.iter().take(NAMED).flat_map(|(row, at)| {
+        let at = at.iter().flatten();
+        at.map(|&n| (*row, n, &row.steps[n]))
+    });
+    for (row, n, step) in lines {
         let of = row
             .planned
             .map_or_else(String::new, |all| format!(" of {all}"));
-        let at = if *n == 0 {
+        let at = if n == 0 {
             String::new()
         } else {
             format!("{n}{of}, ")
@@ -350,7 +357,7 @@ mod tests {
     fn only_a_job_that_is_right_to_its_end_is_completed() {
         let id = |name| id(name, false);
         let close = (MatchLoose, Some(Grade::Close));
-        let (b, c, f) = (id("b"), id("c"), id("f"));
+        let (b, c, f, h) = (id("b"), id("c"), id("f"), id("h"));
         let rows = vec![
             // A refusal by the adapter is a looser match, and right.
             job(
@@ -363,14 +370,15 @@ mod tests {
             job(&id("e"), &[GOOD, GOOD, GOOD, (ReferenceInvalid, None)]),
             job(&f, &[BAD]),
             job(&super::tests::id("g", true), &[GOOD, GOOD, BAD]),
+            job(&h, &[GOOD, close, close, BAD]),
         ];
         let text = report(rows);
         for line in [
-            "**Jobs completed: 16.7%** (1 of 6). A job is completed when its part is right after every step. 1 more could not be judged. If they count as failed it is 14.3% of 7.\n",
-            "| Completed: right after every step | 1 |\n| Done, but after a step the part was only close | 1 |\n| The kernel refused a step | 1 |\n| The adapter does not offer a step, or jobs at all | 1 |\n| The part was wrong after a step | 2 |\n| It could not be judged | 1 |\n",
+            "**Jobs completed: 14.3%** (1 of 7). A job is completed when its part is right after every step. 1 more could not be judged. If they count as failed it is 12.5% of 8.\n",
+            "| Completed: right after every step | 1 |\n| Done, but after a step the part was only close | 1 |\n| The kernel refused a step | 1 |\n| The adapter does not offer a step, or jobs at all | 1 |\n| The part was wrong after a step | 3 |\n| It could not be judged | 1 |\n",
             "| Step | Reached | Right | Close | Refused | Wrong | Not judged |\n",
-            "| start | 6 | 5 | 0 | 0 | 1 | 0 |\n| 1 edit | 5 | 4 | 0 | 1 | 0 | 0 |\n| 2 edit | 4 | 2 | 1 | 0 | 1 | 0 |\n| 3 save | 3 | 2 | 0 | 0 | 0 | 1 |\n",
-            "| `move_faces` | 9 | 6 | 1 | 1 | 1 |\n",
+            "| start | 7 | 6 | 0 | 0 | 1 | 0 |\n| 1 edit | 6 | 4 | 1 | 1 | 0 | 0 |\n| 2 edit | 5 | 2 | 2 | 0 | 1 | 0 |\n| 3 save | 4 | 2 | 0 | 0 | 1 | 1 |\n",
+            "| `move_faces` | 11 | 6 | 3 | 1 | 1 |\n",
             "\nHeld-out jobs that are not named: 1.\n",
         ] {
             assert!(text.contains(line), "{line}\n{text}");
@@ -379,6 +387,10 @@ mod tests {
             format!("| `{b}` | 2 of 3, edit | `edit-2` | Close: a\\|b |\n"),
             format!("| `{c}` | 1 of 3, edit | `edit-1` | Refused: a\\|b |\n"),
             format!("| `{f}` | start | – | Wrong: a\\|b |\n"),
+            // Where it was no longer right, and where it ended.
+            format!(
+                "| `{h}` | 1 of 3, edit | `edit-1` | Close: a\\|b |\n| `{h}` | 3 of 3, save | – | Wrong: a\\|b |\n"
+            ),
         ] {
             assert!(text.contains(&line), "{line}\n{text}");
         }

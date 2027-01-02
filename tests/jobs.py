@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -27,6 +28,7 @@ KERNEL = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 sys.argv = sys.argv[:1]
 
 GROUPS = 160
+COS, SIN = math.cos, math.sin
 
 
 def places(groups=GROUPS, kind="job", families=jobs.FAMILIES):
@@ -164,6 +166,9 @@ class Stories(unittest.TestCase):
                 self.assertTrue(ten_edits.fits(after.shape, after.s), (place, step.get("name"), after.shape))
             edits.update(names)
             repeats += len(set(names)) < 10
+        # Here a chamfer that is taken away twice would be the same request.
+        steps, _ = ten_edits.story("long-disc-1-00001197", "disc", 0)
+        self.assertEqual(len({json.dumps(step["features"]) for step, _ in steps[1:11]}), 10)
         # All those of the short jobs, and three that put something back.
         self.assertEqual(len(edits), 25, edits)
         self.assertGreater(min(edits.values()), 20, edits)
@@ -221,6 +226,19 @@ class Stories(unittest.TestCase):
             self.assertEqual(surfaces, {names[kind]: n for kind, n in steps[0][1].faces.items() if n}, place)
             kinds.update(surfaces)
         self.assertEqual(len(kinds), 3)
+
+    def test_the_last_digit_of_a_cosine_changes_no_job(self):
+        """It can be another one in the C library of another machine."""
+        found = []
+        for cos, sin in ((math.cos, math.sin), (lambda x: math.nextafter(COS(x), 2), lambda x: math.nextafter(SIN(x), 2))):
+            jobs.direction.cache_clear()
+            with patch.object(math, "cos", cos), patch.object(math, "sin", sin):
+                pools = jobs.jobs(8, 1), jobs.jobs(8, 1, ten_edits.FAMILIES, ten_edits.story, ten_edits.KIND)
+                found.append([list(pool) for pool in pools])
+        self.assertEqual(*found)
+        for k in range(1, 50):
+            for ours, theirs in zip(jobs.direction(k / 8), (COS(k / 8), SIN(k / 8))):
+                self.assertAlmostEqual(ours, theirs, delta=2 * math.ulp(theirs))
 
     def test_a_suite_is_the_same_each_time_and_has_its_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -454,6 +472,12 @@ class Planting(unittest.TestCase):
         # The report has to give the step as well.
         self.assertTrue(job_mistakes.noticed("half-way", rows["a"], 1, 3))
         self.assertFalse(job_mistakes.noticed("half-way", dict(rows["a"], cause="step 2 edit, volume"), 1, 3))
+        # A part that is only close is not right, neither in the job itself nor before the mistake.
+        close = dict(verdict="match-loose", grade="close")
+        self.assertFalse(job_mistakes.noticed("none", dict(right, steps=[right, close, right]), None, 3))
+        late = dict(wrong, cause="step 2 edit, volume")
+        self.assertTrue(job_mistakes.noticed("half-way", dict(late, steps=[right, right, wrong]), 2, 3))
+        self.assertFalse(job_mistakes.noticed("half-way", dict(late, steps=[right, close, wrong]), 2, 3))
 
 
 @unittest.skipUnless(KERNEL, "needs a kernel that does jobs")

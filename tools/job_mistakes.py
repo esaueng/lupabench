@@ -382,13 +382,16 @@ def run(options, published, name=NAME):
 def noticed(mistake, row, k, steps):
     """Whether a job without a mistake is right to its end, and another one wrong at its step for the right reason."""
     ran = row["steps"]
+    right = [step["verdict"] in ("match", "match-loose") and step.get("grade") == "right" for step in ran]
     if mistake == "none":
-        return len(ran) == steps and all(step["verdict"] in ("match", "match-loose") for step in ran)
+        return len(ran) == steps and all(right)
+    # A part that was only close before tells that the job went wrong somewhere else.
+    if not all(right[:k]):
+        return False
     if mistake in FAULTS:
         # So small a mistake need not be graded `wrong` at once. The job goes on then, and the number stays wrong.
-        before, now = ran[:k], ran[k : k + 1]
-        said = row.get("fault") == FAULTS[mistake] and all(step["grade"] == "right" for step in before)
-        return said and bool(now) and now[0]["grade"] != "right"
+        now = ran[k : k + 1]
+        return row.get("fault") == FAULTS[mistake] and bool(now) and now[0]["grade"] != "right"
     told = (row.get("cause") or "").startswith(f"step {k} " if k else "start, ")
     return told and len(ran) == k + 1 and ran[k]["verdict"] == "mismatch" and row.get("grade") == "wrong"
 

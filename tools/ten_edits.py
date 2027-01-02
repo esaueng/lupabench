@@ -1,8 +1,8 @@
 """Jobs of ten edits: a part is read from a STEP file, edited ten times, saved and read back.
 
 The parts and most of the edits are those of `tools/jobs.py`, so the answer after every step follows from the sizes
-again. An edit can come up to three times, each time with another amount, and what one edit takes away a later one can
-put back. An edit that leaves too little room between two things is not asked for. docs/jobs.md has more."""
+again. An edit can come up to three times, but never the same twice, and what one edit takes away a later one can put
+back. An edit that leaves too little room between two things is not asked for. docs/jobs.md has more."""
 
 import argparse
 import hashlib
@@ -119,7 +119,10 @@ def story(group, family, variant):
                 # Not twice in a row.
                 if used.count(name) == turn and name not in used[-1:] and fits(edit[1], s):
                     found[name] = edit
-        name = sorted(found)[hashlib.sha256(f"{group} {k}".encode()).digest()[0] % len(found)]
+        names, first = sorted(found), hashlib.sha256(f"{group} {k}".encode()).digest()[0] % len(found)
+        # What takes something away has no amount. It can come again only when it is about something else.
+        asked = [step.get("features") for step, _ in steps]
+        name = next(name for name in names[first:] + names[:first] if found[name][0] not in asked)
         features, shape, *_ = found[name]
         used.append(name)
         steps.append((dict(type="edit", name=name, features=features), part()))

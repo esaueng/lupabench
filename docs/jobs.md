@@ -48,7 +48,7 @@ the kernel's own mesh. LupaBench checks the whole job before a kernel sees it.
 - **How each job ended,** best first: completed, close, refused, out of time, crashed, wrong. A job with a part that was only close to the answer is not completed, and it is not wrong either.
 - **How far the jobs came:** how many reached each step, and how they came out of it.
 - **The edits by what they ask for,** such as `move_faces`. That shows what a kernel finds hard.
-- **Where a job stopped being right:** the step, its name and what was wrong. The report names up to 40 jobs, and `ledger.json` has all. Held-out jobs are only counted.
+- **Where a job stopped being right:** the step, its name and what was wrong. When the part was only close there, the step that ended the job follows. The report names up to 40 jobs, and `ledger.json` has all. Held-out jobs are only counted.
 
 ```text
 | Job | Step | Name | What happened |
@@ -99,7 +99,7 @@ two kernels, and the jobs themselves in both.
 
 - **The parts** are those of the table above. All of them start from a file here, so the last family is called `block`.
 - **The edits** are the same 22, and three that put back a hole, a ring of bolt holes or a boss after another edit has taken it away.
-- **An edit can come up to three times,** each time with another amount, and never twice in a row.
+- **An edit can come up to three times,** with another amount or on another feature, and never twice in a row.
 - **There is always room.** An edit that would leave too little between two things, or a wall that is too thin, is not asked for. So a refusal is never right here.
 
 Two unrelated kernels do all development jobs of this pool right to the end.

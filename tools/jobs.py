@@ -10,6 +10,8 @@ import copy
 import hashlib
 import math
 from dataclasses import dataclass, replace
+from decimal import Decimal, localcontext
+from functools import cache
 from pathlib import Path
 
 import step_file
@@ -29,6 +31,17 @@ BOLTS = 0.66
 # The impossible requests of docs/test-parts.md that edits of these parts can be.
 REQUESTS = ("N3", "N4", "N5", "N1", "N2", "N7")
 AFTER_MS = 100
+
+
+@cache
+def direction(angle):
+    """Its cosine and its sine, rounded correctly. Those of `math` can end in another digit on another machine."""
+    with localcontext(prec=50):
+        x, term, parts = Decimal(angle), Decimal(1), [Decimal(0), Decimal(0)]
+        for k in range(1, 80):
+            parts[(k - 1) % 2] += term if (k - 1) % 4 < 2 else -term
+            term *= x / k
+        return tuple(map(float, parts))
 
 
 @dataclass(frozen=True)
@@ -59,7 +72,8 @@ class Shape:
     def free(self):
         """A place on the upper face where there is never anything else."""
         away, turn = (BOLTS * self.disc, 0.44) if self.disc else (0.4 * self.deep, P / 2)
-        return away * math.cos(turn), away * math.sin(turn)
+        across, up = direction(turn)
+        return away * across, away * up
 
     @property
     def top(self):
@@ -87,8 +101,8 @@ class Shape:
         found = [(name, spot) for name in ("hole", "other") if (spot := getattr(self, name))]
         if self.ring:
             count, away, radius = self.ring
-            turns = [math.tau * k / count for k in range(count)]
-            found += [("ring", (away * math.cos(t), away * math.sin(t), radius)) for t in turns]
+            turns = [direction(math.tau * k / count) for k in range(count)]
+            found += [("ring", (away * x, away * y, radius)) for x, y in turns]
         return found
 
 
@@ -343,8 +357,7 @@ def slow(group, variant, shape):
     part, s = Part(group, variant), Part(group, variant).s
     # In a disc between the bore and the bolts, and else in the middle.
     size, away = (6 if shape.disc else 10) * s, 0.42 * shape.disc
-    turn = P / shape.ring[0] if shape.ring else 0
-    x, y = away * math.cos(turn), away * math.sin(turn)
+    x, y = (away * part for part in direction(P / shape.ring[0] if shape.ring else 0))
     pitch, r, deep = size / MANY, 0.3 * size / MANY, 0.1 * shape.high
     first = (x - (size - pitch) / 2, y - (size - pitch) / 2)
     part.extrude("speck", "cut", -s, deep, 2 * r, x=first[0], y=first[1])
