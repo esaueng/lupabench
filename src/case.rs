@@ -104,6 +104,7 @@ pub(crate) fn row(id: &str, verdict: Verdict, cause: Option<String>, started: In
         result: None,
         steps: Vec::new(),
         planned: None,
+        start_file: None,
         features: 0,
         ms: started.elapsed().as_secs_f64() * 1000.0,
     }

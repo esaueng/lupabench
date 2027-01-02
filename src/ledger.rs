@@ -175,6 +175,22 @@ pub struct StepRow {
     pub ms: f64,
 }
 
+/// The name of a kernel without its version, and without what some adapters add to it.
+#[must_use]
+pub(crate) fn plain_name(kernel: &str) -> &str {
+    kernel.split_whitespace().next().unwrap_or_default()
+}
+
+/// The STEP file that a job starts from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartFile {
+    /// The kernel that wrote it.
+    pub by: String,
+    /// Whether that is the kernel under test. What it cannot write or read right could then
+    /// cancel itself out, so such a job says less than one with the file of another kernel.
+    pub own: bool,
+}
+
 /// One case's row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
@@ -217,6 +233,9 @@ pub struct Row {
     /// For a job: how many steps come after its start. So many would be in `steps`, and the start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned: Option<usize>,
+    /// For a job that starts from a STEP file, and says which kernel wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_file: Option<StartFile>,
     /// History feature count.
     #[serde(default)]
     pub features: usize,
@@ -996,9 +1015,9 @@ pub fn changes(ledger: &Ledger, baseline: &Baseline) -> Result<Vec<Change>, Stri
                 .experiment
                 .as_ref()
                 .is_some_and(|s| s.manifest.is_some() && s.reader_digest.is_some()))
-        || a.kernel.split_whitespace().next() != b.kernel.split_whitespace().next()
+        || plain_name(&a.kernel) != plain_name(&b.kernel)
     {
-        let kernel = a.kernel.split_whitespace().next() == b.kernel.split_whitespace().next();
+        let kernel = plain_name(&a.kernel) == plain_name(&b.kernel);
         return Err(if kernel {
             "incompatible benchmark settings or unknown reference provenance".into()
         } else {
@@ -1128,6 +1147,7 @@ mod tests {
             result: None,
             steps: Vec::new(),
             planned: None,
+            start_file: None,
             features: 1,
             ms: 1.0,
         }

@@ -98,6 +98,7 @@ docs/right-work.md
 docs/roadmap.md
 docs/same-result.md
 docs/speed-and-memory.md
+docs/start-files.md
 docs/suites.md
 docs/test-parts.md
 docs/trial.md
@@ -168,6 +169,7 @@ tests/refusals.py
 tests/repeat.py
 tests/right_work.py
 tests/settle.py
+tests/start_files.py
 tests/steps.py
 tests/suites.py
 tests/trial.py
@@ -251,6 +253,7 @@ tools/springrep/src/main.rs
 tools/springrep/src/shapes.rs
 tools/springrep/wasm.sh
 tools/stand_in.py
+tools/start_files.py
 tools/step_edges.py
 tools/step_file.py
 tools/steps.py

@@ -177,6 +177,23 @@ class Kernels(unittest.TestCase):
         self.assertNotIn("twin", said)
         self.assertTrue(said.endswith(" --rounds 3 --hosts"), said)
 
+    def test_one_command_saves_the_designs_with_the_newest_versions(self):
+        """tests/start_files.py has the rest. Here it only says what it was called with."""
+        (self.root / "designs").mkdir()
+        for name in "clevis", "jar-lid":
+            (self.root / f"designs/{name}.json").write_text("{}")
+        (self.root / "tools/start_files.py").write_text("import sys\nprint(*sys.argv[1:])\n")
+        entry = self.entry | dict(pools=dict(refusals="report"))
+        self.write(toy=entry, twin=entry | dict(ref=self.first))
+        root = self.root.resolve()
+        said = self.passes("files").splitlines()[-1]
+        self.assertTrue(said.startswith(f"{root}/designs/clevis.json {root}/designs/jar-lid.json --cli "), said)
+        kernels = " ".join(f"--kernel {name} {root}/.lupabench/{name}/out/adapter" for name in ("toy", "twin"))
+        self.assertTrue(said.endswith(f" {kernels} --output results/start-files"), said)
+        said = self.passes("files", "toy", "--designs", str(root / "designs/jar-lid.json")).splitlines()[-1]
+        self.assertTrue(said.startswith(f"{root}/designs/jar-lid.json --cli "), said)
+        self.assertNotIn("twin", said)
+
     def test_the_quick_check_agrees_with_the_whole_pools(self):
         entry = self.entry | dict(pools=dict(refusals="report", deepcad="report", synthetic="report"))
         self.write(toy=entry)

@@ -63,7 +63,7 @@ every change name the adapters that are kept here.
   itself, so it does not run them. A [comparison of kernels](compare-kernels.md) judges
   `synthetic` without the reader, so it runs there. Building it needs CMake and
   takes up to an hour. Nearly half of that goes into reading and writing STEP files, which a [job](jobs.md) needs.
-- **The two adapters that are kept here do [jobs](jobs.md).** They edit a part that they keep. `kernel.py trial` runs the jobs of the [trial](trial.md).
+- **The two adapters that are kept here do [jobs](jobs.md).** They edit a part that they keep. `kernel.py trial` runs the jobs of the [trial](trial.md), and `kernel.py files` shows which kernel can read [the files of which other one](start-files.md).
 - **Two adapters are tested on every change**: springrep's with its release, and Open CASCADE's with the version that Ubuntu
   brings, because the newest takes too long to build.
 

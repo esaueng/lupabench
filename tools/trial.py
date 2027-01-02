@@ -57,7 +57,8 @@ WAITS = dict(
     cancel=("Use the part again after a cancel", ("cancel",)),
 )
 
-Kernel = namedtuple("Kernel", "name adapter program source commit version jobs")
+# `called` is what the adapter says, and `name` what it goes by here.
+Kernel = namedtuple("Kernel", "name adapter program source commit version jobs called")
 
 
 # The files to start from.
@@ -107,7 +108,7 @@ def files(kernels, designs, folder):
     folder.mkdir(exist_ok=True)
     out = {}
     for turn, (doc, _, answers) in enumerate(designs):
-        path, out[doc["id"]] = folder / f"{doc['id']}.step", dict(file=None, data=None, passed={})
+        path, out[doc["id"]] = folder / f"{doc['id']}.step", dict(file=None, data=None, by=None, passed={})
         found = out[doc["id"]]
         for i in range(len(kernels)):
             writer, *others = (kernels[(turn + i + j) % len(kernels)] for j in range(len(kernels)))
@@ -118,7 +119,7 @@ def files(kernels, designs, folder):
             elif not any(fits(reader, path, answers["parts"][doc["id"]]) for reader in others):
                 found["passed"][writer.name] = "saved a file in which no other kernel finds the part"
             else:
-                found |= dict(file=dict(kernel=writer.name, bytes=path.stat().st_size), data=path.read_bytes())
+                found |= dict(file=dict(kernel=writer.name, bytes=path.stat().st_size), data=path.read_bytes(), by=writer.called)
                 break
     return out
 
@@ -385,7 +386,7 @@ def main():
         if hello.get("status") != "hello":
             # Better no comparison than one that lacks a kernel that somebody asked for. Nothing has run yet.
             raise ValueError(f"{adapter} does not say hello, so it is no adapter")
-        kernels.append(Kernel(name, adapter, program, source, commit, hello["version"], "export" in hello.get("jobs", [])))
+        kernels.append(Kernel(name, adapter, program, source, commit, hello["version"], "export" in hello.get("jobs", []), hello["kernel"]))
     able = [k for k in kernels if k.jobs]
     if len(able) < 2:
         raise ValueError("another kernel has to read what one writes, so two that take jobs are needed")
@@ -398,7 +399,8 @@ def main():
     work.mkdir(exist_ok=True)
     starts, suite = files(able, designs, work / "files"), work / "jobs"
     shutil.rmtree(suite, ignore_errors=True)
-    records = [one for doc, plan, answers in designs for one in design_jobs.documents(doc, plan, answers, starts[doc["id"]]["data"])]
+    file = lambda doc: (starts[doc["id"]]["data"], starts[doc["id"]]["by"])
+    records = [one for doc, plan, answers in designs for one in design_jobs.documents(doc, plan, answers, *file(doc))]
     write_suite(suite, "job", "designs", "Apache-2.0", records)
     about, rows = {DESKTOP: machine()["system"] if "system" in machine() else ""}, {}
     for host in options.hosts:

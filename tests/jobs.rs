@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lupabench::case::Config;
 use lupabench::corpus::CaseFile;
 use lupabench::judge::{Grade, Tolerances, Verdict};
-use lupabench::ledger::{Answer, Ended, Ledger, MustRefuse, Row, RunInfo};
+use lupabench::ledger::{Answer, Ended, Ledger, MustRefuse, Row, RunInfo, StartFile};
 use lupabench::protocol::{Adapter, Failure, PROTOCOL, Request, Response};
 use lupabench::suite::{Suite, digest, evaluate};
 use serde_json::{Value, json};
@@ -374,6 +374,52 @@ fn a_job_starts_with_a_file_too() {
     job["start"]["file"] = json!(digest(b"another"));
     let row = run_as("file", &job, "");
     assert_eq!(row.verdict, Verdict::ReferenceInvalid);
+}
+
+#[test]
+fn a_kernel_that_reads_its_own_file_is_marked() {
+    let text = block("own").to_string();
+    std::fs::write(folder("own.step"), &text).unwrap();
+    let mut job = job("own");
+    job["start"] = json!({"file": digest(text.as_bytes()), "expected": answer(10.0)});
+    assert_eq!(run_as("own", &job, "").start_file, None);
+    // Some adapters add a word to the name of their kernel, such as `OCCT reference`.
+    for (by, own) in [("toy", true), ("toy reader", true), ("toys", false)] {
+        job["start"]["by"] = json!(by);
+        let by = by.to_owned();
+        for habit in ["", "none"] {
+            let row = run_as("own", &job, habit);
+            assert_eq!(row.verdict == Verdict::Match, habit.is_empty());
+            let by = by.clone();
+            assert_eq!(row.start_file, Some(StartFile { by, own }), "{habit}");
+        }
+    }
+    for by in ["", " ", "a|b", "a\nb", &"a".repeat(41)] {
+        job["start"]["by"] = json!(by);
+        let row = run_as("own", &job, "");
+        assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{by}");
+        assert!(row.steps.is_empty(), "{by}");
+    }
+    // A history has no writer.
+    job["start"] = json!({"history": block("own"), "expected": answer(10.0), "by": "toy"});
+    let row = run_as("own", &job, "");
+    assert_eq!(row.verdict, Verdict::ReferenceInvalid);
+}
+
+#[test]
+fn a_job_can_be_to_read_a_file_and_no_more() {
+    let text = block("only").to_string();
+    std::fs::write(folder("only.step"), &text).unwrap();
+    let start = json!({"file": digest(text.as_bytes()), "expected": answer(10.0)});
+    let mut job = json!({"format": "lupabench.job/1", "id": "only", "start": start, "steps": []});
+    let row = run_as("only", &job, "");
+    assert_eq!(steps(&row), [("start", Verdict::Match)], "{row:?}");
+    assert_eq!((row.grade, row.planned), (Some(Grade::Right), Some(0)));
+    let report = Ledger::new(RunInfo::default(), vec![row]).markdown();
+    assert!(report.contains("**Jobs completed: 100.0%** (1 of 1)."));
+    job["start"]["expected"] = answer(11.0);
+    let row = run_as("only", &job, "");
+    assert_eq!(steps(&row), [("start", Verdict::Mismatch)], "{row:?}");
 }
 
 #[test]

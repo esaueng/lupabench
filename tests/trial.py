@@ -94,7 +94,8 @@ class Plans(unittest.TestCase):
             with self.subTest(path.stem):
                 doc, plan = design_jobs.read(path)
                 answers = json.loads((path.parent / "answers" / path.name).read_bytes())
-                made = {key.rpartition("--")[2]: json.loads(data) for key, data, _ in design_jobs.documents(doc, plan, answers, b"a file")}
+                made = {key.rpartition("--")[2]: json.loads(data) for key, data, _ in design_jobs.documents(doc, plan, answers, b"a file", "a kernel")}
+                self.assertEqual({task: job["start"].get("by") for task, job in made.items()}, dict.fromkeys(design_jobs.TASKS, "a kernel") | dict(build=None))
                 self.assertEqual([*made], [*design_jobs.TASKS])
                 whole = made["whole"]["steps"]
                 self.assertEqual(sorted(step["type"] for step in whole), ["cancel", *["edit"] * 3, "refuse", "reopen", "save"])
@@ -340,7 +341,7 @@ class Files(unittest.TestCase):
     """The files to start from, with kernels that only say what they do."""
 
     def files(self, able, finds, bent=""):
-        kernels = [trial.Kernel(name, name, None, "", "", "", True) for name in "abc"]
+        kernels = [trial.Kernel(name, name, None, "", "", "", True, name.upper()) for name in "abc"]
         body = dict(volume=9.0, area=9.0, bbox=dict(min=[0, 0, 0], max=[1, 1, 1]), valid=True)
         designs = [(dict(id=name), None, dict(parts={name: body})) for name in ("one", "two")]
 
@@ -353,6 +354,8 @@ class Files(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder, patch.object(trial, "saved", saved), patch.object(trial, "talk", talk):
             made = trial.files(kernels, designs, Path(folder) / "files")
+        # The judge marks who reads a file of its own, and knows a kernel by the name that its adapter gives.
+        self.assertTrue(all(some["by"] == (some["file"] and some["file"]["kernel"].upper()) for some in made.values()))
         return {name: (some["file"] and some["file"]["kernel"], some["data"] and some["data"][2:3], some["passed"]) for name, some in made.items()}
 
     def test_they_take_turns(self):

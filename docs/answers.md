@@ -177,7 +177,9 @@ A job starts from a STEP file that a kernel wrote:
   curves lie where they should is left to the kernel that has to find the design in the file.
 - The start file of each job is chosen before any candidate runs, taking turns between the exporters. A usable file is never
   passed over because one candidate cannot read it: that candidate has failed the job.
-- Every candidate gets the same files, and a kernel that is reading its own export is marked.
+- Every candidate gets the same files, and a kernel that is reading its own export is [marked](start-files.md#a-kernel-that-reads-its-own-file-is-marked).
+
+[One command](start-files.md) saves the designs from every kernel, has every other one read them, and chooses.
 
 ### Missing jobs
 
