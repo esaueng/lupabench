@@ -15,7 +15,11 @@
 //! `crash` ends in an edit,
 //! `blind`, `mute`, `dazed` and `faint` no longer show their part once they have refused an edit,
 //! `restless` spoils its part when it saves it, `uneasy` does so by less than a millionth,
-//! `worn` writes a file that is a bit off.
+//! `worn` writes a file that is a bit off. With `quits`, `hangs` and `floods` it ends, takes
+//! for ever or says far too much when it is asked for a finer mesh: with `soon` only once it has
+//! edited its part, and with `late` only once it has saved it after that. `keeps` gives
+//! the finer mesh of its part from then on. `hasty` does each edit twice, `dizzy` turns the part
+//! round with it, and `shaky` shows a corner that is a billionth of a millimetre off.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -147,6 +151,33 @@ fn stretch(part: &mut History, share: f64) {
     }
 }
 
+/// The same surface with four triangles in place of each.
+fn halved(mesh: &Mesh) -> Mesh {
+    let mut halved = Mesh {
+        positions: mesh.positions.clone(),
+        indices: Vec::new(),
+    };
+    let mut middles = BTreeMap::new();
+    for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
+        let [ab, bc, ca] = [(a, b), (b, c), (c, a)].map(|(from, to)| {
+            *middles
+                .entry((from.min(to), from.max(to)))
+                .or_insert_with(|| {
+                    let count = halved.positions.len();
+                    for i in 0..3 {
+                        let end = |vertex: u32| mesh.positions[3 * vertex as usize + i];
+                        halved.positions.push(f64::midpoint(end(from), end(to)));
+                    }
+                    u32::try_from(count / 3).expect("a small mesh")
+                })
+        });
+        halved
+            .indices
+            .extend([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
+    }
+    halved
+}
+
 fn refused(stage: &str, reason: String, by: Refuser) -> Response {
     Response::Refused {
         stage: stage.to_owned(),
@@ -171,6 +202,11 @@ struct Job {
     part: Option<History>,
     /// Whether it has refused an edit.
     refused: bool,
+    /// The coarsest mesh that was asked for, and whether a finer one was.
+    coarsest: f64,
+    finer: bool,
+    /// One once it has edited its part, and two once it has saved it after that.
+    stage: u8,
 }
 
 impl Job {
@@ -231,6 +267,9 @@ impl Job {
                 }
             }
             end += dot(*by, up);
+            if habit("hasty") {
+                end += dot(*by, up);
+            }
             if end <= *from {
                 if habit("yes") {
                     end = *from + 1.0;
@@ -247,6 +286,14 @@ impl Job {
             }
         }
         *to = end;
+        if habit("dizzy") {
+            for segment in &mut profiles[0].profile.outer.segments {
+                if let Segment::Line { start, end } = segment {
+                    (*start, *end) = (start.map(|x| -x), end.map(|x| -x));
+                }
+            }
+        }
+        self.stage = self.stage.max(1);
         Response::Done { ms: Some(0.0) }
     }
 
@@ -260,6 +307,42 @@ impl Job {
             Response::Ok { .. } => {
                 self.part = Some(part);
                 Response::Done { ms: Some(0.0) }
+            }
+            other => other,
+        }
+    }
+
+    /// Show the part. It is flat, so nobody would ask for a finer mesh. With a volume that is
+    /// not quite that of the mesh they do.
+    fn show(&mut self, options: Options, response: Response) -> Response {
+        let finer = options.deflection < self.coarsest / 3.0;
+        let waits = habit("soon") && self.stage == 0 || habit("late") && self.stage < 2;
+        self.coarsest = self.coarsest.max(options.deflection);
+        self.finer |= finer;
+        let finer = finer && !waits;
+        if finer && habit("quits") {
+            eprintln!("toy adapter: no room for a finer mesh");
+            std::process::exit(101);
+        }
+        if finer && habit("hangs") {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        if finer && habit("floods") {
+            let reason = "a triangle ".repeat(200_000);
+            return refused("measure", reason, Refuser::Kernel);
+        }
+        match response {
+            Response::Ok { mut body } if ["quits", "hangs", "floods"].into_iter().any(habit) => {
+                body.volume *= 1.0 + 1e-8;
+                if let Some(mesh) = &mut body.mesh {
+                    if self.finer && habit("keeps") {
+                        *mesh = halved(mesh);
+                    }
+                    if habit("shaky") {
+                        mesh.positions[0] += 1e-9;
+                    }
+                }
+                Response::Ok { body }
             }
             other => other,
         }
@@ -314,11 +397,17 @@ impl Job {
             {
                 response
             }
-            Request::Measure { options } => self.part.as_ref().map_or_else(
-                || refused("measure", "there is no part".to_owned(), Refuser::Kernel),
-                |part| measured(part, options),
-            ),
+            Request::Measure { options } => {
+                let response = self.part.as_ref().map_or_else(
+                    || refused("measure", "there is no part".to_owned(), Refuser::Kernel),
+                    |part| measured(part, options),
+                );
+                self.show(options, response)
+            }
             Request::Export { file } => {
+                if self.stage == 1 {
+                    self.stage = 2;
+                }
                 let mut copy = self.part.clone();
                 if let (Some(copy), true) = (&mut copy, habit("worn")) {
                     stretch(copy, 5e-5);

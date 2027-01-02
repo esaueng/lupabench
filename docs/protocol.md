@@ -80,7 +80,8 @@ The harness may send the same request again with a finer `deflection`, each time
 one before, to [check the reported numbers](kernel-numbers.md). Most parts need one or two more
 meshes, and four at most. It asks for the same part, so the numbers have to be the same too. An
 adapter that cannot make a finer mesh may refuse: the verdict and the time rest on the first answer.
-The further ones may take five times the limit of a case, and ten minutes at most.
+The further ones may take five times the limit of a case, and ten minutes at most. No answer may be
+longer than 256 MiB.
 
 ### `reference`
 

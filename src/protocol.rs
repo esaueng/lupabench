@@ -253,6 +253,8 @@ pub enum Failure {
     Crash(String),
     /// The adapter could not be started or answered something unreadable.
     Protocol(String),
+    /// Its part was lost in a request that is no part of its job, and is not there again.
+    Lost(String),
 }
 
 /// Most bytes kept from an adapter's stdout (256 MiB). Past it the adapter

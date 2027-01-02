@@ -22,6 +22,10 @@ holds both for each part, in `comparison.own`.
 - A part with flat faces only needs no second mesh, when the numbers are those of its mesh.
 - A kernel that cannot make a finer mesh is not blamed for it. When it refuses, or gives the same coarse mesh again, the report
   counts the part as not measured and says why. If two meshes said something before a third one failed, that still holds.
+- **Nor does a [job](jobs.md) fail by it.** When the kernel crashes, takes too long or says [too much](protocol.md#replay) with the finer mesh, its process and the part are gone.
+  If the job has further steps, a new process gets the same requests once more, without counting their time. Its last answer has to be the same as before, number for number, with every triangle.
+  If it is not, this may be another part, and the job is not judged.
+  After one such failure the job asks for no finer mesh again.
 - A kernel can store a flat face as a freeform one, such as the side of a loft. A finer mesh with no more flat pieces than the part has faces
   shows that they are flat, and then it counts. That does not hold for a face that is always round, such as a cylinder.
 - **Before a volume or an area counts as wrong, the meshes have to prove it.** A face may rise so little that a mesh is

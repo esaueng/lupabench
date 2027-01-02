@@ -336,6 +336,14 @@ fn a_design_is_built_again_in_the_same_process() {
     let stale = run_as("again", &again, "stale");
     assert_eq!((stale.verdict, stale.steps.len()), (Verdict::Mismatch, 3));
     assert!(stale.cause.unwrap().starts_with("step 2 rebuild, "));
+    // The process has just ended in a finer mesh. That does not hide it.
+    let mut at_once = again.clone();
+    at_once["steps"] = json!([again["steps"][1]]);
+    for habit in ["stale", "quits,stale"] {
+        let stale = finer("again", &at_once, habit);
+        assert_eq!((stale.verdict, stale.steps.len()), (Verdict::Mismatch, 2));
+        assert!(stale.cause.unwrap().starts_with("step 1 rebuild, "));
+    }
     // Its answer has to be that of its history, which is one of this job and makes sense.
     for what in ["another answer", "another job", "no features"] {
         let mut odd = again.clone();
@@ -412,6 +420,239 @@ fn a_kernel_that_reads_its_own_file_is_marked() {
     job["start"] = json!({"history": block("own"), "expected": answer(10.0), "by": "toy"});
     let row = run_as("own", &job, "");
     assert_eq!(row.verdict, Verdict::ReferenceInvalid);
+}
+
+/// What a kernel makes of a job when it fails with the finer mesh that the judge would like.
+fn finer(id: &str, job: &Value, habit: &str) -> Row {
+    let mut config = config(Suite::Job, habit, Duration::from_secs(1));
+    config.adapter.max_stdout = 1 << 20;
+    run_with(Suite::Job, id, job, &config)
+}
+
+/// The judge wants it to look at the kernel's own numbers. The job does not.
+#[test]
+fn a_finer_mesh_that_fails_is_no_failure_of_the_job() {
+    let unmeasured = |row: &Row| {
+        let comparison = row.comparison.as_ref().unwrap();
+        comparison.unmeasured.clone().unwrap_or_default()
+    };
+    for (habit, why) in [
+        ("quits", "Crash"),
+        ("hangs", "Timeout"),
+        ("floods", "more than 1048576 bytes"),
+        // Not before the part was edited and saved, so there is more to do once more.
+        ("quits,late", "Crash"),
+    ] {
+        let id = format!("finer-{}", habit.replace(',', "-"));
+        let mut long = job(&id);
+        // After the last step the row has what another kernel reads.
+        long["steps"].as_array_mut().unwrap().pop();
+        let started = Instant::now();
+        let row = finer(&id, &long, habit);
+        assert_eq!(row.verdict, Verdict::Match, "{habit}: {row:?}");
+        assert_eq!(row.steps.len(), 8, "{habit}");
+        // Each of them would take five seconds.
+        assert!(started.elapsed() < Duration::from_secs(20), "{habit}");
+        assert!(unmeasured(&row).contains(why), "{habit}: {row:?}");
+        // Nothing comes after the only look.
+        let text = block(&id).to_string();
+        std::fs::write(folder(&format!("{id}.step")), &text).unwrap();
+        let mut short = job(&id);
+        short["start"] = json!({"file": digest(text.as_bytes()), "expected": answer(10.0)});
+        short["steps"] = json!([]);
+        let row = finer(&id, &short, habit);
+        assert_eq!(steps(&row), [("start", Verdict::Match)], "{habit}");
+        assert_eq!(unmeasured(&row).is_empty(), habit.ends_with("late"));
+    }
+}
+
+/// Each is opened again from the file of its time, and not from the newest one.
+#[test]
+fn a_part_comes_back_from_the_file_that_it_was_opened_from() {
+    let mut job = job("earlier");
+    job["steps"] = json!([
+        {"type": "save"},
+        {"type": "reopen"},
+        edit("raise", 3.0, 13.0),
+        {"type": "save"},
+        edit("lower", -1.0, 12.0),
+        {"type": "reopen"},
+        edit("more", 2.0, 15.0),
+        cancel("slow"),
+    ]);
+    let row = finer("earlier", &job, "quits,late");
+    let all = row.steps.iter().all(|step| step.verdict == Verdict::Match);
+    assert!(all && row.steps.len() == 9, "{row:?}");
+}
+
+/// A cancel can end in three ways, and after two of them another process has the part.
+#[test]
+fn a_part_comes_back_after_every_kind_of_cancel() {
+    let mut job = job("cancelled");
+    job["steps"] = json!([
+        cancel("slow"),
+        edit("raise", 3.0, 13.0),
+        {"type": "save"},
+        edit("lower", -1.0, 12.0),
+        {"type": "reopen"},
+        edit("more", 2.0, 15.0),
+    ]);
+    let ends = |row: &Row| -> Vec<_> {
+        let steps = row.steps.iter();
+        steps.map(|s| (s.verdict, s.ended)).collect()
+    };
+    for (habit, ended) in [
+        ("", Ended::Kernel),
+        ("deaf", Ended::Restart),
+        ("stubborn", Ended::Restart),
+    ] {
+        let sound = run_as("cancelled", &job, habit);
+        let row = finer("cancelled", &job, &format!("quits,late,{habit}"));
+        assert_eq!(ends(&row), ends(&sound), "{habit}: {row:?}");
+        assert_eq!(row.steps[1].ended, Some(ended), "{habit}");
+        assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 7));
+    }
+    // The look at the edit that was finished first ends the process. The saved copy is opened
+    // in its place, and not the part with that edit.
+    let mut quick = job.clone();
+    quick["steps"][0] = cancel("quick");
+    quick["steps"][0]["expected"] = answer(15.0);
+    let row = finer("cancelled", &quick, "quits,soon");
+    assert_eq!(ends(&row), ends(&run_as("cancelled", &quick, "")));
+    assert_eq!(row.steps[1].ended, Some(Ended::Finished));
+    assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 7));
+}
+
+#[test]
+fn steps_that_are_done_once_more_take_no_time() {
+    let mut job = job("timed");
+    let slow = json!({"type": "edit", "name": "slow", "features": up("slow", 3.0),
+                      "expected": answer(13.0)});
+    job["steps"] = json!([slow, {"type": "save"}, edit("more", 2.0, 15.0)]);
+    let mut config = config(Suite::Job, "quits,late", Duration::from_secs(20));
+    config.adapter.max_stdout = 1 << 20;
+    let started = Instant::now();
+    let row = run_with(Suite::Job, "timed", &job, &config);
+    assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 4));
+    // The slow edit takes three seconds each time.
+    assert!(started.elapsed() > Duration::from_secs(6));
+    assert!(
+        row.steps[1].ms > 2900.0 && row.steps[3].ms < 1500.0,
+        "{row:?}"
+    );
+}
+
+/// Run a job with a kernel that ends with the finer mesh. Its third process, which does the
+/// steps of the job once more, can have other habits than the two before.
+fn another_time(id: &str, job: &Value, [before, then]: [&str; 2]) -> Row {
+    let [script, count] = ["sh", "count"].map(|end| folder(&format!("{id}.{end}")));
+    let _ = std::fs::remove_file(&count);
+    let text = format!(
+        "echo >> '{0}'\nhabit={before}\n[ $(wc -l < '{0}') -ge 3 ] && habit={then}\n\
+         LUPABENCH_TOY_JOB=quits,late,$habit exec '{TOY}'\n",
+        count.display()
+    );
+    std::fs::write(&script, text).unwrap();
+    let mut config = config(Suite::Job, "", Duration::from_secs(20));
+    config.adapter = Adapter::new(vec!["sh".to_owned(), script.display().to_string()]);
+    let row = run_with(Suite::Job, id, job, &config);
+    assert_eq!(std::fs::read(&count).unwrap().len(), 3);
+    row
+}
+
+/// Nobody can say what it would have done without the finer mesh.
+#[test]
+fn a_kernel_that_shows_another_part_the_second_time_is_not_judged() {
+    let lost = |row: &Row| {
+        assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{row:?}");
+        let cause = row.cause.as_deref().unwrap();
+        assert!(cause.ends_with(", part lost in a finer mesh"), "{cause}");
+        let why = row.reason.as_ref().unwrap();
+        assert!(why.contains("another answer"), "{why}");
+        let before = row.steps.len() - 1;
+        assert!(steps(row)[..before].iter().all(|s| s.1 == Verdict::Match));
+        before
+    };
+    let whole = job("another");
+    for (habit, steps) in [("hasty", 6), ("shaky", 6)] {
+        assert_eq!(lost(&another_time("another", &whole, ["", habit])), steps);
+    }
+    // One that keeps a finer mesh shows it again, because it is asked for it again.
+    for habit in ["", "keeps"] {
+        let row = another_time("another", &whole, [habit; 2]);
+        assert_eq!(row.verdict, Verdict::Match, "{habit}: {row:?}");
+    }
+
+    // Two parts that have the same numbers when they are turned round: half of the block, which
+    // its test points tell from the turned one, and one that stands on its wider side.
+    let turned = |corners: &[[f64; 2]], within: [f64; 2], outside: [f64; 2]| {
+        let sides: Vec<_> = (0..corners.len())
+            .map(|i| (corners[i], corners[(i + 1) % corners.len()]))
+            .collect();
+        let around: f64 = sides
+            .iter()
+            .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+            .sum();
+        let twice: f64 = sides
+            .iter()
+            .map(|(a, b)| a[0].mul_add(b[1], -(a[1] * b[0])))
+            .sum();
+        let answer = |high: f64| {
+            json!({
+                "volume": twice / 2.0 * high,
+                "area": around.mul_add(high, twice),
+                "bbox": {"min": [-10, -7, 0], "max": [10, 7, high]},
+                "witnesses": [[[within[0], within[1], 1], true], [[outside[0], outside[1], 1], false]],
+                "clearance": 0.4,
+                "shells": 1,
+            })
+        };
+        let mut part = block("turned");
+        let outer = &mut part["features"][0]["profiles"][0]["profile"]["outer"];
+        let lines = sides.iter();
+        outer["segments"] = lines
+            .map(|(a, b)| json!({"type": "line", "start": a, "end": b}))
+            .collect();
+        let raise = |by: f64, high: f64| json!({"type": "edit", "name": "raise", "features": up("move", by), "expected": answer(high)});
+        let mut job = job("turned");
+        job["start"] = json!({"history": part, "expected": answer(10.0)});
+        job["steps"] = json!([raise(3.0, 13.0), {"type": "save"}, raise(1.0, 14.0)]);
+        job
+    };
+    let half = [[-10.0, -7.0], [10.0, -7.0], [10.0, 7.0]];
+    let wide = [[-10.0, -7.0], [10.0, -7.0], [5.0, 7.0], [-5.0, 7.0]];
+    for job in [
+        turned(&half, [5.0, -4.0], [-5.0, 4.0]),
+        turned(&wide, [0.0, 0.0], [9.0, 0.0]),
+    ] {
+        let row = another_time("turned", &job, ["", ""]);
+        assert_eq!(row.verdict, Verdict::Match, "{row:?}");
+        assert_eq!(lost(&another_time("turned", &job, ["", "dizzy"])), 3);
+    }
+}
+
+/// Here the program is gone from the disk when it is needed for the third time. It is a link to
+/// the shell, because a program that was only just written does not always start.
+#[test]
+fn a_kernel_that_does_not_start_again_is_not_judged() {
+    let [program, script, mark] = ["vanishing", "vanishing.sh", "vanishing.mark"].map(folder);
+    for file in [&program, &mark] {
+        let _ = std::fs::remove_file(file);
+    }
+    std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
+    let text = format!(
+        "[ -e '{0}' ] && rm '{1}'\n: > '{0}'\nLUPABENCH_TOY_JOB=quits exec '{TOY}'\n",
+        mark.display(),
+        program.display()
+    );
+    std::fs::write(&script, text).unwrap();
+    let mut config = config(Suite::Job, "", Duration::from_secs(20));
+    let command = [&program, &script].map(|path| path.display().to_string());
+    config.adapter = Adapter::new(command.to_vec());
+    let row = run_with(Suite::Job, "vanishing", &job("vanishing"), &config);
+    assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{row:?}");
+    let cause = row.cause.as_deref().unwrap();
+    assert_eq!(cause, "step 1 save, part lost in a finer mesh");
 }
 
 /// It did greet when the run began. Without that, nobody can say whose file it is.

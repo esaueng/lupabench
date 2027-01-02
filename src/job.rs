@@ -319,6 +319,15 @@ pub(crate) fn of_refusal(
     })
 }
 
+/// How long a request may take that is done once more: no less than it had before. A finer mesh
+/// has more time than a first one, or less when the limit of a case is long.
+fn once_more(request: &Request, timeout: Duration) -> Duration {
+    match request {
+        Request::Measure { .. } => patience(timeout).max(timeout),
+        _ => timeout,
+    }
+}
+
 /// A folder for the files of one job. It is gone when the job ends.
 struct Folder(PathBuf);
 
@@ -379,7 +388,16 @@ struct Runner<'a> {
     now: Analytic,
     /// What the kernel said about it last.
     said: Option<Body>,
+    /// What the process was asked since it got its part: to open it, to edit it and to show it.
+    made: Vec<Request>,
+    /// Why a finer mesh has failed. No other one is asked for then.
+    no_finer: Option<Failure>,
+    /// What the kernel showed of the part before the process ended with it. Nothing once the
+    /// part is there again.
+    gone: Option<Box<Body>>,
     folder: Folder,
+    /// How many files there are in it.
+    files: usize,
     /// The file that was saved last, and both of these at that time.
     file: PathBuf,
     saved: (Analytic, Option<Body>),
@@ -401,14 +419,71 @@ impl Runner<'_> {
     /// Ask in the process of the job, and start one if there is none. After a failure it is
     /// gone, and the part with it.
     fn ask(&mut self, request: Request) -> (Result<Response, Failure>, f64) {
+        // Also before another part is opened. A kernel may still show the one before, and that
+        // has to come out.
+        if let Err(failure) = self.ready() {
+            return (Err(failure), 0.0);
+        }
         let start = Instant::now();
         let timeout = self.config.timeout;
         let answer = self.session().and_then(|s| s.ask(&request, timeout));
+        let ms = since(start);
+        self.keep_made(&request, &answer);
         self.sent.push(request);
         if answer.is_err() {
             self.session = None;
         }
-        (answer, since(start))
+        (answer, ms)
+    }
+
+    fn keep_made(&mut self, request: &Request, answer: &Result<Response, Failure>) {
+        match (request, answer) {
+            (Request::Open { .. }, Ok(Response::Done { .. })) => self.made.clear(),
+            (Request::Edit { .. }, Ok(Response::Done { .. }))
+            | (Request::Measure { .. }, Ok(Response::Ok { .. })) => {}
+            _ => return,
+        }
+        self.made.push(request.clone());
+    }
+
+    /// Have the part there again after a finer mesh has ended its process. That mesh is the
+    /// benchmark's own wish and no part of the job, so a new process gets the same requests once
+    /// more, also those for a mesh, because a kernel may keep one. If its last answer differs in
+    /// anything but the time, this may be another part, and nobody can say how the job would
+    /// have gone on.
+    fn ready(&mut self) -> Result<(), Failure> {
+        let Some(shown) = self.gone.take() else {
+            return Ok(());
+        };
+        let timeout = self.config.timeout;
+        let lost = |what: String| Failure::Lost(format!("the same steps once more: {what}"));
+        let started = self.config.adapter.start();
+        let mut session = started.map_err(|failure| lost(format!("{failure:?}")))?;
+        let mut last = None;
+        for request in &self.made {
+            let looks = matches!(request, Request::Measure { .. });
+            match session.ask(request, once_more(request, timeout)) {
+                Ok(Response::Done { .. }) if !looks => {}
+                Ok(answer) if looks => last = Some(answer),
+                other => return Err(lost(format!("{other:?}"))),
+            }
+        }
+        let same = match last {
+            Some(Response::Ok { body }) => Body { ms: None, ..body } == *shown,
+            _ => false,
+        };
+        if !same {
+            return Err(lost("another answer".to_owned()));
+        }
+        self.session = Some(session);
+        Ok(())
+    }
+
+    /// A name for a file that is not there yet. A part may have to be opened from an earlier
+    /// one again.
+    fn new_file(&mut self, name: &str) -> PathBuf {
+        self.files += 1;
+        self.folder.0.join(format!("{name}-{}.step", self.files))
     }
 
     fn session(&mut self) -> Result<&mut Session, Failure> {
@@ -440,22 +515,29 @@ impl Runner<'_> {
             Ok(Response::Ok { body }) => body,
             other => return self.failed(other),
         };
-        let mut lost = None;
+        let shown = self.made.len();
         let (own, unmeasured) = measured_by(tol, Some(deflection), &body, |options| {
+            // One that failed can have taken ten minutes, and the next one would do the same.
+            if let Some(failure) = &self.no_finer {
+                return Err(failure.clone());
+            }
             let Some(session) = &mut self.session else {
                 return Err(Failure::Protocol("the job has ended".to_owned()));
             };
-            let answer = session.ask(&Request::Measure { options }, patience(config.timeout));
+            let request = Request::Measure { options };
+            let answer = session.ask(&request, patience(config.timeout));
             if let Err(failure) = &answer {
-                lost = Some(failure.clone());
+                self.no_finer = Some(failure.clone());
+                // The first look at this part is the last thing to do once more.
+                self.made.truncate(shown);
+                let shown = body.clone();
+                self.gone = Some(Box::new(Body { ms: None, ..shown }));
                 self.session = None;
+            } else {
+                self.made.push(request);
             }
             answer
         });
-        // A finer mesh may fail. The part of the job must be there after it.
-        if let Some(failure) = lost {
-            return self.failed(Err(failure));
-        }
         let reference = Reference::Analytic(self.now.clone());
         let judged = judge_measured(&body, own, &reference, tol, deflection, fnv1a(self.id));
         let mut row = self.row(Verdict::Match, "");
@@ -590,7 +672,7 @@ impl Runner<'_> {
     /// Start an edit, give it up, and see that the part is there and unchanged. A kernel that
     /// does not hear a cancel, or not soon, loses its process, and a new one opens a saved copy.
     fn cancel(&mut self, features: &[Feature], after: Duration, expected: &Analytic) -> Outcome {
-        let copy = self.folder.0.join("copy.step");
+        let copy = self.new_file("copy");
         let ms = match self.write(&copy) {
             Ok(ms) => ms,
             Err(outcome) => return outcome,
@@ -615,6 +697,9 @@ impl Runner<'_> {
         let edit = Request::Edit {
             history: on_part(self.id, features),
         };
+        if let Err(failure) = self.ready() {
+            return Outcome::of(self.failed(Err(failure)), 0.0);
+        }
         let hears = self.can("cancel");
         let timeout = self.config.timeout;
         let start = Instant::now();
@@ -682,6 +767,7 @@ impl Runner<'_> {
     /// End the process, and open a saved copy in a new one.
     fn restart(&mut self, copy: &Path) -> Result<f64, Outcome> {
         self.session = None;
+        self.gone = None;
         self.done(self.open_file(copy))
     }
 
@@ -713,7 +799,8 @@ impl Runner<'_> {
     /// Save the part. Another kernel has to find it in the file, and it has to be here still.
     fn save(&mut self) -> Outcome {
         self.saved = (self.now.clone(), self.said.clone());
-        let file = self.file.clone();
+        let file = self.new_file("part");
+        self.file.clone_from(&file);
         match self.write(&file) {
             Ok(ms) => {
                 let mut row = self.read_by_another(file);
@@ -909,7 +996,11 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
         saved: (job.start.clone(), None),
         now: job.start,
         said: None,
+        made: Vec::new(),
+        no_finer: None,
+        gone: None,
         file: folder.0.join("part.step"),
+        files: 0,
         folder,
     };
     let mut steps = Vec::new();
@@ -958,4 +1049,24 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
     out.row.ms = steps.iter().map(|step| step.ms).sum();
     out.row.steps = steps;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_done_once_more_has_no_less_time_than_before() {
+        let options = Options {
+            deflection: 0.1,
+            mesh: true,
+        };
+        let look = Request::Measure { options };
+        let minutes = |n: u64| Duration::from_secs(60 * n);
+        // A finer mesh has up to ten minutes, and a first one has the limit of a case.
+        for (limit, expected) in [(1, 5), (5, 10), (30, 30)] {
+            assert_eq!(once_more(&look, minutes(limit)), minutes(expected));
+            assert_eq!(once_more(&Request::Cancel, minutes(limit)), minutes(limit));
+        }
+    }
 }
