@@ -18,7 +18,7 @@
 //! `worn` writes a file that is a bit off. With `quits`, `hangs` and `floods` it ends, takes
 //! for ever or says far too much when it is asked for a finer mesh, and with `late` only once
 //! it has saved a part that it had edited. `hasty` does an edit twice when nobody has looked
-//! at the part before.
+//! at the part before, and `dizzy` turns the part round then.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -258,6 +258,13 @@ impl Job {
             }
         }
         *to = end;
+        if habit("dizzy") && !self.seen {
+            for segment in &mut profiles[0].profile.outer.segments {
+                if let Segment::Line { start, end } = segment {
+                    (*start, *end) = (start.map(|x| -x), end.map(|x| -x));
+                }
+            }
+        }
         self.stage = self.stage.max(1);
         Response::Done { ms: Some(0.0) }
     }

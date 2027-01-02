@@ -336,6 +336,14 @@ fn a_design_is_built_again_in_the_same_process() {
     let stale = run_as("again", &again, "stale");
     assert_eq!((stale.verdict, stale.steps.len()), (Verdict::Mismatch, 3));
     assert!(stale.cause.unwrap().starts_with("step 2 rebuild, "));
+    // The process has just ended in a finer mesh. That does not hide it.
+    let mut at_once = again.clone();
+    at_once["steps"] = json!([again["steps"][1]]);
+    for habit in ["stale", "quits,stale"] {
+        let stale = finer("again", &at_once, habit);
+        assert_eq!((stale.verdict, stale.steps.len()), (Verdict::Mismatch, 2));
+        assert!(stale.cause.unwrap().starts_with("step 1 rebuild, "));
+    }
     // Its answer has to be that of its history, which is one of this job and makes sense.
     for what in ["another answer", "another job", "no features"] {
         let mut odd = again.clone();
@@ -439,9 +447,12 @@ fn a_finer_mesh_that_fails_is_no_failure_of_the_job() {
         let mut long = job(&id);
         // After the last step the row has what another kernel reads.
         long["steps"].as_array_mut().unwrap().pop();
+        let started = Instant::now();
         let row = finer(&id, &long, habit);
         assert_eq!(row.verdict, Verdict::Match, "{habit}: {row:?}");
         assert_eq!(row.steps.len(), 8, "{habit}");
+        // Each of them would take five seconds.
+        assert!(started.elapsed() < Duration::from_secs(20), "{habit}");
         assert!(unmeasured(&row).contains(why), "{habit}: {row:?}");
         // Nothing comes after the only look.
         let text = block(&id).to_string();
@@ -474,15 +485,109 @@ fn a_part_comes_back_from_the_file_that_it_was_opened_from() {
     assert!(all && row.steps.len() == 9, "{row:?}");
 }
 
+/// A cancel can end in three ways, and after two of them another process has the part.
+#[test]
+fn a_part_comes_back_after_every_kind_of_cancel() {
+    let mut job = job("cancelled");
+    job["steps"] = json!([
+        cancel("slow"),
+        edit("raise", 3.0, 13.0),
+        {"type": "save"},
+        edit("lower", -1.0, 12.0),
+        {"type": "reopen"},
+        edit("more", 2.0, 15.0),
+    ]);
+    for habit in ["", "deaf", "stubborn"] {
+        let ends = |row: &Row| -> Vec<_> {
+            let steps = row.steps.iter();
+            steps.map(|s| (s.verdict, s.ended)).collect()
+        };
+        let sound = run_as("cancelled", &job, habit);
+        let row = finer("cancelled", &job, &format!("quits,late,{habit}"));
+        assert_eq!(ends(&row), ends(&sound), "{habit}: {row:?}");
+        assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 7));
+    }
+}
+
+#[test]
+fn steps_that_are_done_once_more_take_no_time() {
+    let mut job = job("twice");
+    let slow = json!({"type": "edit", "name": "slow", "features": up("slow", 3.0),
+                      "expected": answer(13.0)});
+    job["steps"] = json!([slow, {"type": "save"}, edit("more", 2.0, 15.0)]);
+    let mut config = config(Suite::Job, "quits,late", Duration::from_secs(20));
+    config.adapter.max_stdout = 1 << 20;
+    let started = Instant::now();
+    let row = run_with(Suite::Job, "twice", &job, &config);
+    assert_eq!((row.verdict, row.steps.len()), (Verdict::Match, 4));
+    // The slow edit takes three seconds each time.
+    assert!(started.elapsed() > Duration::from_secs(6));
+    assert!(
+        row.steps[1].ms > 2900.0 && row.steps[3].ms < 1500.0,
+        "{row:?}"
+    );
+}
+
 /// Nobody can say what it would have done without the finer mesh.
 #[test]
 fn a_kernel_that_makes_another_part_the_second_time_is_not_judged() {
+    let lost = |row: &Row, why: &str| {
+        assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{row:?}");
+        let cause = row.cause.as_deref().unwrap();
+        assert!(cause.ends_with(", part lost in a finer mesh"), "{cause}");
+        assert!(row.reason.as_ref().unwrap().contains(why), "{row:?}");
+        let before = row.steps.len() - 1;
+        assert!(steps(row)[..before].iter().all(|s| s.1 == Verdict::Match));
+        before
+    };
     let row = finer("another", &job("another"), "quits,late,hasty");
+    assert_eq!(lost(&row, "another part"), 6);
+
+    // Half of the block, which has the same numbers when it is turned round.
+    let half = |high: f64| {
+        json!({
+            "volume": 140.0 * high,
+            "area": (34.0 + 596_f64.sqrt()).mul_add(high, 280.0),
+            "bbox": {"min": [-10, -7, 0], "max": [10, 7, high]},
+            "witnesses": [[[5, -4, 1], true], [[-5, 4, 1], false]],
+            "clearance": 0.4,
+            "shells": 1,
+        })
+    };
+    let mut half_block = block("turned");
+    let outer = &mut half_block["features"][0]["profiles"][0]["profile"]["outer"];
+    let corners = [[-10, -7], [10, -7], [10, 7]];
+    let sides =
+        (0..3).map(|i| json!({"type": "line", "start": corners[i], "end": corners[(i + 1) % 3]}));
+    outer["segments"] = sides.collect();
+    let mut turned = job("turned");
+    turned["start"] = json!({"history": half_block, "expected": half(10.0)});
+    let raise = |by: f64, high: f64| json!({"type": "edit", "name": "raise", "features": up("move", by), "expected": half(high)});
+    turned["steps"] = json!([raise(3.0, 13.0), {"type": "save"}, raise(1.0, 14.0)]);
+    let row = finer("turned", &turned, "quits,late");
+    assert_eq!(row.verdict, Verdict::Match, "{row:?}");
+    let row = finer("turned", &turned, "quits,late,dizzy");
+    assert_eq!(lost(&row, "another part"), 3);
+}
+
+/// Here the program is gone from the disk when it is needed for the third time.
+#[test]
+fn a_kernel_that_does_not_start_again_is_not_judged() {
+    use std::os::unix::fs::PermissionsExt;
+    let (program, mark) = (folder("vanishing"), folder("vanishing.mark"));
+    let _ = std::fs::remove_file(&mark);
+    let text = format!(
+        "#!/bin/sh\n[ -e '{0}' ] && rm \"$0\"\n: > '{0}'\nLUPABENCH_TOY_JOB=quits exec '{TOY}'\n",
+        mark.display()
+    );
+    std::fs::write(&program, text).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = config(Suite::Job, "", Duration::from_secs(20));
+    config.adapter = Adapter::new(vec![program.display().to_string()]);
+    let row = run_with(Suite::Job, "vanishing", &job("vanishing"), &config);
     assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{row:?}");
     let cause = row.cause.as_deref().unwrap();
-    assert_eq!(cause, "step 6 cancel, part lost in a finer mesh");
-    assert!(row.reason.as_ref().unwrap().contains("another part"));
-    assert!(steps(&row)[..6].iter().all(|step| step.1 == Verdict::Match));
+    assert_eq!(cause, "step 1 save, part lost in a finer mesh");
 }
 
 /// It did greet when the run began. Without that, nobody can say whose file it is.
