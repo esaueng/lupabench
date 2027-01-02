@@ -156,7 +156,7 @@ jobs:
         test: [mistakes, right_work]
         sets: [boundary edits, features corners, richer shapes, larger synthetic-formula, precision synthetic pairs reference-only]
         # The same mistakes in edits of a live part.
-        include: [{test: job_mistakes, sets: jobs ten-edits}]
+        include: [{test: job_mistakes, sets: jobs}, {test: job_mistakes, sets: ten-edits}]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
