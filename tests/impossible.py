@@ -450,13 +450,13 @@ def blended(body, feature):
         pairs = [math.dist(a, b) for a, b in body.walls()]
         if 2 * r > 0.999 * min(pairs):
             return None
-        middle = [sum(c[i] for c in body.corners) / 4 for i in (0, 1)]
-        for a in body.corners:
-            in_u, in_v = (math.copysign(1, m - c) for m, c in zip(middle, a))
-            centre = a[0] + in_u * r, a[1] + in_v * r
+        for i, a in enumerate(body.corners):
+            # Along the two walls that meet here. A block need not be parallel to the axes of its sketch.
+            one, two = ([c / math.dist(a, b) for c in minus(b, a)] for b in (body.corners[i - 1], body.corners[(i + 1) % 4]))
+            centre = [c + r * (p + q) for c, p, q in zip(a, one, two)]
 
-            def away(u, v, h, centre=centre, in_u=in_u, in_v=in_v):
-                x, y = -(u - centre[0]) * in_u, -(v - centre[1]) * in_v
+            def away(u, v, h, centre=centre, one=one, two=two):
+                x, y = (-dot(minus((u, v), centre), way) for way in (one, two))
                 # Only the quarter that looks at the corner. Its ends are where the walls begin.
                 out = abs(math.hypot(x, y) - r) if min(x, y) >= 0 else min(math.dist((x, y), e) for e in ((r, 0), (0, r)))
                 return math.hypot(out, beyond(h, body.low, body.high))

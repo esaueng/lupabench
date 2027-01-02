@@ -39,6 +39,8 @@ An adapter without the [requests for jobs](protocol.md#jobs) gets `unsupported-f
 | **N5** A selection that names nothing, or two things where one is needed | A point on a face, off the part, on a corner or on the seam of a cylinder. A point as near to one edge as to the next. A direction without an edge. No selection at all | A face to move, delete, resize, tilt or open: a point beside the part, inside it or in the mouth of its hole, on an edge and on a corner. A flat face to be resized as a hole, a round or a chamfer. A face to tilt that is parallel to the plane of the draft |
 | **N7** A cut that removes the whole part | A larger tool, and a tool that is the part itself. An intersection with something beside the part, and with something that only touches it | |
 
+A kernel that says it is done and hands back the part as it was fails too. Walls thicker than the part leave it solid, and whoever asked for a hollow has to hear that there is none.
+
 `live` has all the changes of `refusals` too, but for the turn of a torus. Where the impossible feature is the first one of a history, `live` joins it to a plate.
 
 `refusals` has 440 groups of four related requests and `live` has 700, in the sizes, turns and places of the other pools.
@@ -64,14 +66,15 @@ refusal can now say who made it, in the field [`by`](protocol.md#responses):
 | The kernel refuses, and builds the twin | `match` | – |
 | The adapter refuses, or does not say who did, and the twin is built | `match-loose` | – |
 | Refused, and the twin is not built right either | That of the twin | That of the twin |
-| Refused, and the live part is another one now, or gone | `mismatch`, or that of a crash | `wrong` |
+| Refused, and the live part is another one now | `mismatch` | `wrong` |
+| Refused, and then the kernel does not show the live part again | That of the failure, such as `refused` or `crash` | – |
 | A part that the kernel calls valid | `mismatch` | `wrong` |
 | A part that the kernel itself calls invalid | `mismatch` | `invalid` |
 | An edit of a live part that the kernel calls done, after which it refuses to show the part | `mismatch` | – |
 | A crash, a timeout, or `unsupported` | As in any other pool | – |
 | A live part that was not right to begin with, so nothing was asked | That of the part | That of the part |
 
-The report has a table with a column for each of these answers. A part that the kernel does not show counts as one that it calls invalid. In every other pool a refusal still costs a point, and the
+The report has a table with a column for each of these answers. A part that the kernel calls done and then does not show counts as one that it calls invalid. In every other pool a refusal still costs a point, and the
 report says how many of them came from the adapter.
 
 ## Run it
@@ -104,4 +107,4 @@ Without `start` the format is `lupabench.refusal/1`, and the kernel gets each hi
 - **Whether the message is right.** A refusal counts whatever its reason. The twin only shows that the rest of the request
   was no problem.
 - **Impossible requests to larger parts.** These have one to three features, so that their answers and the proof stay simple. [Jobs](jobs.md) ask for such things between other edits.
-- **Who really refused.** The adapter says so itself, and one that does not say counts as the adapter. Many refusals of selections (N5) come from adapters, because a kernel seldom has selectors like ours. Read its code before you compare kernels by that column.
+- **Who really refused.** The adapter says so itself, and one that does not say gets no strict match. Many refusals of selections (N5) come from adapters, because a kernel seldom has selectors like ours. Read its code before you compare kernels by that column.

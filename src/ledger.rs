@@ -74,8 +74,11 @@ pub enum Answer {
     RefusedByAdapter,
     /// It was refused, and the adapter does not say by whom.
     Refused,
-    /// It was refused, and the part that was there is another one now, or gone.
+    /// It was refused, and the part that was there is another one now.
     Changed,
+    /// It was refused, and the part that was there is not shown any more. Nobody can see whether
+    /// it has changed.
+    NotShown,
     /// A part came back that the kernel calls valid.
     Valid,
     /// A part came back that the kernel itself calls invalid. Or the kernel calls an edit of a live
@@ -89,12 +92,13 @@ pub enum Answer {
 
 impl Answer {
     /// The columns of the report, and whether only a part that was there before can fill them.
-    const COLUMNS: [(&'static str, bool); 9] = [
+    const COLUMNS: [(&'static str, bool); 10] = [
         ("Refused by the kernel", false),
         ("By the adapter", false),
         ("Not said by whom", false),
         ("Twin not built either", false),
         ("Refused, and the part changed", true),
+        ("Refused, and the part not shown again", true),
         ("Part called valid", false),
         ("Part called invalid", false),
         ("No answer", false),
@@ -105,10 +109,11 @@ impl Answer {
     const fn column(self, built: bool) -> usize {
         match self {
             Self::Changed => 4,
-            Self::Valid => 5,
-            Self::Invalid => 6,
-            Self::Nothing => 7,
-            Self::NotAsked => 8,
+            Self::NotShown => 5,
+            Self::Valid => 6,
+            Self::Invalid => 7,
+            Self::Nothing => 8,
+            Self::NotAsked => 9,
             _ if !built => 3,
             Self::RefusedByKernel => 0,
             Self::RefusedByAdapter => 1,

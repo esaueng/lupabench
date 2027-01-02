@@ -174,13 +174,14 @@ ANSWERS = {
     "refused": "Not said by whom",
     "twin": "Twin not built either",
     "changed": "Refused, and the part changed",
+    "not-shown": "Refused, and the part not shown again",
     "valid": "Part called valid",
     "invalid": "Part called invalid",
     "nothing": "No answer",
     "not-asked": "Not asked, as the part was not right",
 }
 # Only a part that was there before can show these.
-LIVE = ("changed", "not-asked")
+LIVE = ("changed", "not-shown", "not-asked")
 
 
 def refusals(rows):

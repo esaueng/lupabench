@@ -427,6 +427,7 @@ fn run_refusal(id: &str, case: &Value, habit: &str) -> Row {
 #[test]
 fn a_refusal_counts_when_the_part_is_unharmed_and_goes_on() {
     use Verdict::{Crash, Match, MatchLoose, Mismatch, Refused, UnsupportedFeature};
+    const UNSEEN: &str = "step 1 refuse, part not shown after a refused edit, ";
     let ends = |k: usize| ["start", "refuse", "edit"][..k].to_vec();
     for (habit, verdict, answer, count, cause) in [
         ("", Match, Answer::RefusedByKernel, 3, ""),
@@ -442,7 +443,7 @@ fn a_refusal_counts_when_the_part_is_unharmed_and_goes_on() {
             MatchLoose,
             Answer::Refused,
             3,
-            "step 1 refuse, refused by the adapter",
+            "step 1 refuse, refused, and not said by whom",
         ),
         // It refuses the twin as well, so its refusal says nothing.
         ("no", Refused, Answer::RefusedByKernel, 3, "step 2 edit, "),
@@ -453,6 +454,11 @@ fn a_refusal_counts_when_the_part_is_unharmed_and_goes_on() {
             2,
             "step 1 refuse, part changed by a refused edit",
         ),
+        // Whether the part has changed is not known.
+        ("blind", Refused, Answer::NotShown, 2, UNSEEN),
+        ("mute", UnsupportedFeature, Answer::NotShown, 2, UNSEEN),
+        ("dazed", Crash, Answer::NotShown, 2, UNSEEN),
+        ("faint", Crash, Answer::NotShown, 2, UNSEEN),
         (
             "yes",
             Mismatch,
@@ -501,7 +507,7 @@ fn a_refusal_counts_when_the_part_is_unharmed_and_goes_on() {
 
 #[test]
 fn a_report_tells_a_live_refusal_from_one_without_a_part() {
-    let rows = ["", "careless", "no", "lost"].map(|habit| {
+    let rows = ["", "careless", "no", "lost", "blind"].map(|habit| {
         let id = format!("told-{habit}");
         run_refusal(&id, &refusal(&id), habit)
     });
@@ -517,10 +523,10 @@ fn a_report_tells_a_live_refusal_from_one_without_a_part() {
     let rows = rows.into_iter().chain([unasked]).collect();
     let report = Ledger::new(RunInfo::default(), rows).markdown();
     for line in [
-        "**Impossible requests refused: 20.0%**",
+        "**Impossible requests refused: 16.7%**",
         "built and the part that was there before is unchanged.",
-        "| Twin not built either | Refused, and the part changed | Part called valid |",
-        "| N4 | 1 | 0 | 0 | 1 | 1 | 0 | 1 | 0 | 1 |",
+        "| Twin not built either | Refused, and the part changed | Refused, and the part not shown again | Part called valid |",
+        "| N4 | 1 | 0 | 0 | 1 | 1 | 1 | 0 | 1 | 0 | 1 |",
     ] {
         assert!(report.contains(line), "{line}: {report}");
     }

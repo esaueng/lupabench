@@ -13,6 +13,7 @@
 //! `yes` does what is impossible, `lost` says that it did and has no part then, `no` refuses every edit,
 //! `guarded` lets its adapter refuse, `silent` does not say who did, `chatty` answers twice,
 //! `crash` ends in an edit,
+//! `blind`, `mute`, `dazed` and `faint` no longer show their part once they have refused an edit,
 //! `restless` spoils its part when it saves it, `uneasy` does so by less than a millionth,
 //! `worn` writes a file that is a bit off.
 
@@ -123,6 +124,22 @@ fn habit(name: &str) -> bool {
     std::env::var("LUPABENCH_TOY_JOB").is_ok_and(|habits| habits.split(',').any(|h| h == name))
 }
 
+/// What it says instead of showing its part, if it has one of these habits.
+fn hidden() -> Option<Response> {
+    let reason = "it cannot find its part".to_owned();
+    if habit("blind") {
+        return Some(refused("measure", reason, Refuser::Kernel));
+    }
+    if habit("mute") {
+        return Some(unsupported("measure"));
+    }
+    if habit("faint") {
+        eprintln!("toy adapter: crashing on purpose");
+        std::process::exit(101);
+    }
+    habit("dazed").then_some(Response::Error { reason })
+}
+
 /// Make a prism longer by this share.
 fn stretch(part: &mut History, share: f64) {
     if let [Feature::Extrude { from, to, .. }] = part.features.as_mut_slice() {
@@ -152,6 +169,8 @@ fn read(files: &[impl AsRef<Path>]) -> Result<History, Box<Response>> {
 #[derive(Default)]
 struct Job {
     part: Option<History>,
+    /// Whether it has refused an edit.
+    refused: bool,
 }
 
 impl Job {
@@ -284,7 +303,17 @@ impl Job {
                     Err(refusal) => *refusal,
                 }
             }
-            Request::Edit { history } => self.edit(&history.features, given_up),
+            Request::Edit { history } => {
+                let response = self.edit(&history.features, given_up);
+                self.refused |= matches!(response, Response::Refused { .. });
+                response
+            }
+            Request::Measure { .. }
+                if self.refused
+                    && let Some(response) = hidden() =>
+            {
+                response
+            }
             Request::Measure { options } => self.part.as_ref().map_or_else(
                 || refused("measure", "there is no part".to_owned(), Refuser::Kernel),
                 |part| measured(part, options),

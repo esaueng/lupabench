@@ -495,7 +495,8 @@ impl Runner<'_> {
             Ok(Response::Refused { by, .. }) => {
                 let mut row = self.unchanged("a refused edit");
                 given = match by {
-                    _ if !row.verdict.reproduced() => Answer::Changed,
+                    _ if !row.verdict.reproduced() && row.result.is_some() => Answer::Changed,
+                    _ if !row.verdict.reproduced() => Answer::NotShown,
                     Some(Refuser::Kernel) => Answer::RefusedByKernel,
                     Some(Refuser::Adapter) => Answer::RefusedByAdapter,
                     None => Answer::Refused,
@@ -503,7 +504,15 @@ impl Runner<'_> {
                 // As for a request without a job: only the kernel's own refusal is a full match.
                 if row.verdict == Verdict::Match && by != Some(Refuser::Kernel) {
                     row.verdict = Verdict::MatchLoose;
-                    row.cause = Some("refused by the adapter".to_owned());
+                    let who = by.map_or(
+                        "refused, and not said by whom",
+                        |_| "refused by the adapter",
+                    );
+                    row.cause = Some(who.to_owned());
+                }
+                if given == Answer::NotShown {
+                    let cause = row.cause.take().unwrap_or_default();
+                    row.cause = Some(format!("part not shown after a refused edit, {cause}"));
                 }
                 row.refused_by = by;
                 row

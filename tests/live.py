@@ -49,6 +49,27 @@ def start_of(doc):
     return dict(doc["history"], features=doc["history"]["features"][: doc["start"]["features"]])
 
 
+def on_turned_sketches(history):
+    """The same parts at the same place, drawn on axes that are turned by about 37 degrees."""
+
+    def turned(loop):
+        if isinstance(loop, list) and loop and all(isinstance(c, (int, float)) for c in loop):
+            u, v = loop
+            return [0.8 * u - 0.6 * v, 0.6 * u + 0.8 * v]
+        if isinstance(loop, list):
+            return [turned(x) for x in loop]
+        return {k: turned(v) for k, v in loop.items()} if isinstance(loop, dict) else loop
+
+    def drawn(sketch):
+        frame = sketch["frame"]
+        x = [0.8 * p - 0.6 * q for p, q in zip(frame["x"], frame["y"])]
+        y = [0.6 * p + 0.8 * q for p, q in zip(frame["x"], frame["y"])]
+        return dict(frame=dict(frame, x=x, y=y), profile=turned(sketch["profile"]))
+
+    flat = lambda f: dict(f, profiles=[drawn(p) for p in f["profiles"]]) if f["type"] == "extrude" else f
+    return dict(history, features=[flat(f) for f in history["features"]])
+
+
 def body(history):
     return recipe.Body(steps.history(history))
 
@@ -86,6 +107,13 @@ class Cases(unittest.TestCase):
             for key, doc in one_of_each(("overshelled", "overdrafted", "overgrown")):
                 with self.subTest(key):
                     self.assertIsNone(impossible(doc["history"]))
+
+    def test_the_axes_of_a_sketch_make_no_difference(self):
+        for key, doc in one_of_each():
+            history, twin = doc["history"], doc["possible"]["history"]
+            with self.subTest(key):
+                self.assertEqual(impossible(on_turned_sketches(history)), impossible(history))
+                self.assertIsNone(impossible(on_turned_sketches(twin)))
 
     def test_every_point_keeps_the_distance_that_it_states(self):
         """Nothing of the surface is nearer, for the part before and for the one after."""
@@ -147,6 +175,7 @@ class Answers(unittest.TestCase):
             ("silent", "refused"),
             ("no", "twin"),
             ("careless", "changed"),
+            ("blind", "not-shown"),
             ("yes", "valid"),
             ("lost", "invalid"),
             ("crash", "nothing"),
@@ -181,7 +210,7 @@ class WithAKernel(unittest.TestCase):
         answers = report.refusals(rows)
         self.assertEqual(set(answers), REQUESTS)
         for request, counts in answers.items():
-            self.assertFalse({"twin", "changed", "not-asked", "nothing"} & set(counts), (request, counts))
+            self.assertFalse({"twin", "changed", "not-shown", "not-asked", "nothing"} & set(counts), (request, counts))
         # What nobody can do is for the kernel to find out.
         self.assertIn("refused-by-kernel", answers["N3"])
         self.assertEqual(set(answers["N4"]), {"refused-by-kernel"})
