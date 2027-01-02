@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "press-manifold",
+ "alone": [],
+ "row": [
+  {"edit": "no-sensor"},
+  {"edit": "bigger-mounts", "share": -0.25},
+  {"edit": "deeper-seats", "share": 0.5},
+  {"edit": "no-sensor", "back": true},
+  {"edit": "thinner-skin", "share": 0.25},
+  {"edit": "deeper-seats", "share": 0.25},
+  {"edit": "bigger-mounts", "share": 0.25},
+  {"edit": "no-sensor"},
+  {"edit": "bigger-mounts"},
+  {"edit": "no-sensor", "back": true}
+ ]
+}

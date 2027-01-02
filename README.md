@@ -122,6 +122,7 @@ same check before a push leaves your machine, and says how to switch that on.
 | `docs/kernel-numbers.md` | Whether a kernel's own volume, area and box are true, and how accurately that is known |
 | `docs/must-refuse.md` | Requests that no part can answer, and who refuses them |
 | `docs/jobs.md` | Whole jobs: a part is opened, edited step by step and saved, and has to be right after every step |
+| `docs/design-edits.md` | Jobs on the real parts: one edit, or ten in a row, with a settled answer after each |
 | `docs/start-files.md` | STEP files for jobs to start from: every kernel saves each part, and every other kernel reads it |
 | `docs/trial.md` | 20 real parts from the first save to the last, in every kernel that takes jobs, on the desktop and in a browser |
 | `docs/same-result.md` | Whether a second run agrees, and what changes on another machine |

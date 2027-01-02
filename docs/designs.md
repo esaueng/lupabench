@@ -69,7 +69,7 @@ That is how two dimensions without any effect were found in the valve.
 them, a point is added that shows it. If the finished part has nothing where the mistake is, such as a hole that an edit fills, the point comes from the wrong part.
 
 **Edits in a row have answers too.** A [plan](trial.md#the-plan-of-a-design) in `designs/jobs` names three edits that follow each other, and an early dimension that changes. The parts after two edits and after all three, and the
-one with the early change, are settled in the same way. That makes 220 answers with the 160 above. When a design gets a new part, the tool settles only that one, and every older answer that has no test point to tell it from the new part.
+one with the early change, are settled in the same way. That makes 220 answers with the 160 above. [Rows of ten edits](design-edits.md) have 200 more, in `designs/edits`. When a design gets a new part, the tool settles only that one, and every older answer that has no test point to tell it from the new part.
 
 ## What an answer looks like
 

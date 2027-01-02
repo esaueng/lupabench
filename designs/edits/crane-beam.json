@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "crane-beam",
+ "alone": [],
+ "row": [
+  {"edit": "bigger-clips", "share": -0.5},
+  {"edit": "no-drains"},
+  {"edit": "rounder-ends", "share": 0.5},
+  {"edit": "thicker-end", "share": -0.5},
+  {"edit": "no-drains", "back": true},
+  {"edit": "bigger-clips"},
+  {"edit": "thicker-end", "share": -0.25},
+  {"edit": "rounder-ends", "share": -0.5},
+  {"edit": "no-drains"},
+  {"edit": "thicker-end", "share": -1}
+ ]
+}

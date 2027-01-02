@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "reducer-half",
+ "alone": [],
+ "row": [
+  {"edit": "bigger-bolts", "share": 0.25},
+  {"edit": "no-magnet"},
+  {"edit": "higher-baffle"},
+  {"edit": "no-baffle"},
+  {"edit": "no-magnet", "back": true},
+  {"edit": "no-baffle", "back": true},
+  {"edit": "higher-baffle", "share": 0.5},
+  {"edit": "no-magnet"},
+  {"edit": "bigger-bolts", "share": 0.5},
+  {"edit": "no-baffle"}
+ ]
+}

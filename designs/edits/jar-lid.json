@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "jar-lid",
+ "alone": [],
+ "row": [
+  {"edit": "no-seal"},
+  {"edit": "no-lugs"},
+  {"edit": "no-seal", "back": true},
+  {"edit": "deeper-seal", "share": -0.5},
+  {"edit": "no-lugs", "back": true},
+  {"edit": "deeper-seal"},
+  {"edit": "no-lugs"},
+  {"edit": "deeper-seal", "share": 0.5},
+  {"edit": "no-lugs", "back": true},
+  {"edit": "deeper-seal", "share": -0.25}
+ ]
+}

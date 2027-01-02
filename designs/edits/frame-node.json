@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "frame-node",
+ "alone": [],
+ "row": [
+  {"edit": "no-set-screws"},
+  {"edit": "deeper-sockets", "share": -0.25},
+  {"edit": "bigger-bolts", "share": 0.25},
+  {"edit": "no-set-screws", "back": true},
+  {"edit": "no-drain"},
+  {"edit": "no-set-screws"},
+  {"edit": "deeper-sockets", "share": 0.5},
+  {"edit": "no-drain", "back": true},
+  {"edit": "no-set-screws", "back": true},
+  {"edit": "no-drain"}
+ ]
+}

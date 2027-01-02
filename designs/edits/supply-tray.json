@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "supply-tray",
+ "alone": [],
+ "row": [
+  {"edit": "no-stud"},
+  {"edit": "no-fan"},
+  {"edit": "taller-posts", "share": 0.5},
+  {"edit": "no-fan", "back": true},
+  {"edit": "bigger-fan"},
+  {"edit": "no-stud", "back": true},
+  {"edit": "taller-posts", "share": -0.25},
+  {"edit": "no-fan"},
+  {"edit": "no-stud"},
+  {"edit": "no-fan", "back": true}
+ ]
+}

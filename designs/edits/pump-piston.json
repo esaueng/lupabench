@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "pump-piston",
+ "alone": [],
+ "row": [
+  {"edit": "no-drains"},
+  {"edit": "no-clips"},
+  {"edit": "wider-gap", "share": 0.25},
+  {"edit": "bigger-pin", "share": -1},
+  {"edit": "no-clips", "back": true},
+  {"edit": "longer", "share": -0.25},
+  {"edit": "no-drains", "back": true},
+  {"edit": "bigger-pin", "share": -0.5},
+  {"edit": "no-clips"},
+  {"edit": "wider-gap", "share": 0.5}
+ ]
+}

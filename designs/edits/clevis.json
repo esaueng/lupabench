@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "clevis",
+ "alone": [],
+ "row": [
+  {"edit": "bigger-pin", "share": -0.25},
+  {"edit": "no-oil"},
+  {"edit": "softer", "share": -0.5},
+  {"edit": "no-oil", "back": true},
+  {"edit": "sharp"},
+  {"edit": "deeper-rod", "share": -0.5},
+  {"edit": "sharp", "back": true},
+  {"edit": "no-oil"},
+  {"edit": "deeper-rod"},
+  {"edit": "bigger-pin", "share": 0.25}
+ ]
+}

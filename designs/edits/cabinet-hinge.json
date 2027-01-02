@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "cabinet-hinge",
+ "alone": [],
+ "row": [
+  {"edit": "no-nail"},
+  {"edit": "wider-space", "share": 0.25},
+  {"edit": "bigger-screws", "share": 0.5},
+  {"edit": "no-nail", "back": true},
+  {"edit": "wider-space", "share": -0.25},
+  {"edit": "no-nail"},
+  {"edit": "bigger-screws", "share": 0.25},
+  {"edit": "no-nail", "back": true},
+  {"edit": "bigger-screws"},
+  {"edit": "wider-space", "share": -0.5}
+ ]
+}

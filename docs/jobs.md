@@ -156,6 +156,6 @@ one in each line of `request.json`.
 
 ## What it does not show
 
-- **Real parts.** These are simple, so that a formula knows them after every step. The [trial](trial.md) has real ones, and also changes an early dimension and builds them again.
+- **Real parts.** These are simple, so that a formula knows them after every step. There are also [ten edits of each real part](design-edits.md). The [trial](trial.md) changes an early dimension of these and builds them again.
 - **Long sessions.** Ten edits show no growing memory and no slow decay.
 - **Browsers.** These jobs run on the desktop alone. Those of the trial also run in Node, Chrome and Firefox.

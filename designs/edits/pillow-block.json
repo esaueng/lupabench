@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "pillow-block",
+ "alone": [],
+ "row": [
+  {"edit": "deeper-seat", "share": 0.25},
+  {"edit": "no-grease"},
+  {"edit": "bigger-screws", "share": 0.25},
+  {"edit": "bigger-bore"},
+  {"edit": "no-grease", "back": true},
+  {"edit": "no-relief"},
+  {"edit": "sharp-foot"},
+  {"edit": "no-relief", "back": true},
+  {"edit": "deeper-seat"},
+  {"edit": "sharp-foot", "back": true}
+ ]
+}

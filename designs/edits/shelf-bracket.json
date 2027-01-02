@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "shelf-bracket",
+ "alone": [],
+ "row": [
+  {"edit": "third-screw"},
+  {"edit": "no-slot"},
+  {"edit": "rounder", "share": 0.25},
+  {"edit": "taller"},
+  {"edit": "square"},
+  {"edit": "no-slot", "back": true},
+  {"edit": "square", "back": true},
+  {"edit": "taller", "share": -1},
+  {"edit": "rounder"},
+  {"edit": "square"}
+ ]
+}

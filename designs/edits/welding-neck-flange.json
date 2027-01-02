@@ -1,0 +1,17 @@
+{
+ "format": "lupabench.edit-plan/1",
+ "design": "welding-neck-flange",
+ "alone": [],
+ "row": [
+  {"edit": "sharp-rim"},
+  {"edit": "bigger-bolts", "share": -1},
+  {"edit": "sharp-rim", "back": true},
+  {"edit": "no-seal"},
+  {"edit": "wider-bore", "share": 0.5},
+  {"edit": "no-seal", "back": true},
+  {"edit": "sharp-rim"},
+  {"edit": "no-seal"},
+  {"edit": "bigger-bolts"},
+  {"edit": "no-seal", "back": true}
+ ]
+}
