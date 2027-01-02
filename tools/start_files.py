@@ -25,7 +25,7 @@ import step_edges
 from campaign import sha
 from compare import listed, percent, quietly, table
 from suites import encode, write_suite
-from trial import saved, talk
+from trial import same, saved, talk
 from webassembly import used
 
 FORMAT = "lupabench.start-files/1"
@@ -51,18 +51,21 @@ NEEDED = ("open", "edit", "measure", "export")
 Kernel = namedtuple("Kernel", "name adapter called version able")
 
 
-def same(one, other):
-    """Whether two kernels are one, such as two versions of it. Some adapters add a word to its name. The judge goes by the first one too."""
-    return one.called.split()[0] == other.called.split()[0]
-
-
 # Running.
 
 
-def ran(options, suite, kernel, reader, folder):
-    """The rows of one run by case. A run is kept."""
-    # It is the last thing that a run writes.
+def finished(folder, manifest, patience):
+    """Whether this folder has a whole run of these cases, with as much time for each request."""
+    # The summary is the last thing that a run writes.
     if not (folder / "summary.md").exists():
+        return False
+    asked = json.loads((folder / "ledger.json").read_bytes())["run"]["experiment"]
+    return (asked["manifest"], asked["timeout_ms"]) == (manifest, patience)
+
+
+def ran(options, suite, kernel, reader, folder):
+    """The rows of one run by case. A run is kept, unless it was of other cases: a file that was not there the last time makes another suite."""
+    if not finished(folder, sha(suite / "manifest.json"), 1000 * options.patience):
         shutil.rmtree(folder, ignore_errors=True)
         folder.parent.mkdir(parents=True, exist_ok=True)
         print(f"{folder.parent.name}: {kernel.name}", file=sys.stderr)
@@ -103,16 +106,19 @@ def state(fault, readers):
     return "good" if all(right) else "usable" if any(right) else "disputed"
 
 
-def choose(parts):
+def choose(parts, kind):
     """Choose the file that the jobs of each part start from, before any of them runs. It is one of the kernel whose files were taken least often
-    so far. Between equals the name of the part decides, as a coin would, so that no kernel gets the same version of every design. A file that
-    one of the others cannot read is as good as any: that one has failed the job then."""
-    taken = Counter()
+    so far. Two versions of a kernel, which are of one `kind`, share its turns. Between equals the name of the part decides, as a coin would, so
+    that no kernel gets the same version of every design. A file that one of the others cannot read is as good as any: that one has failed the
+    job then."""
+    taken, turns = Counter(), Counter()
     for part in sorted(parts):
         ready = [name for name, file in parts[part]["files"].items() if file["state"] in USABLE]
-        first = min(ready, key=lambda name: (taken[name], hashlib.sha256(f"{part} {name}".encode()).digest()), default=None)
+        first = min(ready, key=lambda name: (turns[kind[name]], taken[name], hashlib.sha256(f"{part} {name}".encode()).digest()), default=None)
         parts[part]["start"] = first
-        taken[first] += 1
+        if first:
+            taken[first] += 1
+            turns[kind[first]] += 1
 
 
 # Saying it.
@@ -219,6 +225,8 @@ def settled(paths):
         answer = json.loads(beside.read_bytes())["parts"].get(doc["id"]) if beside.is_file() else None
         if answer and not settle.intact(answer):
             raise ValueError(f"{beside} is not as it was settled")
+        if answer and answer["history"] != settle.digest(design.history(doc)):
+            raise ValueError(f"{beside} was settled for another version of the design")
         if answer:
             answers[doc["id"]] = answer
     return designs, answers
@@ -270,7 +278,7 @@ def made(options, kernels, designs, answers, work):
         about = dict(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data), read=seen)
         about["state"] = state(fault, {k.name: seen[k.name] for k in kernels if not same(k, writer)})
         parts[part]["files"][name] = about | (dict(fault=fault) if fault else {})
-    choose(parts)
+    choose(parts, {k.name: k.called.split()[0] for k in kernels})
     return parts
 
 

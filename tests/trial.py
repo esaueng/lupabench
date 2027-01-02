@@ -340,8 +340,8 @@ class Edges(unittest.TestCase):
 class Files(unittest.TestCase):
     """The files to start from, with kernels that only say what they do."""
 
-    def files(self, able, finds, bent=""):
-        kernels = [trial.Kernel(name, name, None, "", "", "", True, name.upper()) for name in "abc"]
+    def files(self, able, finds, bent="", called="ABC"):
+        kernels = [trial.Kernel(name, name, None, "", "", "", True, said) for name, said in zip("abc", called)]
         body = dict(volume=9.0, area=9.0, bbox=dict(min=[0, 0, 0], max=[1, 1, 1]), valid=True)
         designs = [(dict(id=name), None, dict(parts={name: body})) for name in ("one", "two")]
 
@@ -355,7 +355,7 @@ class Files(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(trial, "saved", saved), patch.object(trial, "talk", talk):
             made = trial.files(kernels, designs, Path(folder) / "files")
         # The judge marks who reads a file of its own, and knows a kernel by the name that its adapter gives.
-        self.assertTrue(all(some["by"] == (some["file"] and some["file"]["kernel"].upper()) for some in made.values()))
+        self.assertTrue(all(some["by"] == (some["file"] and dict(zip("abc", called))[some["file"]["kernel"]]) for some in made.values()))
         return {name: (some["file"] and some["file"]["kernel"], some["data"] and some["data"][2:3], some["passed"]) for name, some in made.items()}
 
     def test_they_take_turns(self):
@@ -387,6 +387,16 @@ class Files(unittest.TestCase):
                 less = lambda reader, writer, body, name=name: {k: v for k, v in body.items() if k != name}
                 self.assertEqual(self.files("abc", less)["one"], (None, None, dict.fromkeys("abc", why)))
 
+    def test_another_version_of_the_writer_is_no_other_kernel(self):
+        """It may read the same mistake back as right."""
+        why, called = "saved a file in which no other kernel finds the part", ("toy", "toy reader", "other")
+        twins = lambda reader, writer, body: body if "c" not in (reader, writer) or reader == writer else {}
+        self.assertEqual(self.files("abc", twins, called=called)["one"], (None, None, dict.fromkeys("abc", why)))
+        self.assertEqual(self.files("abc", twins)["one"][0], "a")
+        self.assertEqual(self.files("abc", lambda reader, writer, body: body, called=called)["one"][0], "a")
+        one, two, three = kernels = [trial.Kernel(name, name, None, "", "", "", True, name) for name in called]
+        self.assertEqual([trial.reader(k, kernels) for k in kernels], [three, three, one])
+
     def test_an_adapter_that_says_nothing(self):
         for text in ("exit 1", "echo '[1]'", "echo no", "sleep 9"):
             with self.subTest(text), tempfile.TemporaryDirectory() as folder, patch.object(trial, "PATIENCE", 0.3):
@@ -400,17 +410,21 @@ class Files(unittest.TestCase):
 class Trial(unittest.TestCase):
     setUp, write = Plans.setUp, Plans.write
 
+    def toy_as(self, name, called):
+        """The toy under another name. Only the greeting has the name in it."""
+        path = self.folder / name
+        path.write_text(
+            f"#!{sys.executable}\nimport subprocess, sys\nwith subprocess.Popen([{str(TOOLS[1])!r}], stdout=-1) as child:\n"
+            "    for line in child.stdout:\n"
+            f"        sys.stdout.buffer.write(line.replace(b'\"kernel\":\"toy\"', b'\"kernel\":\"{called}\"'))\n        sys.stdout.flush()\n"
+        )
+        path.chmod(0o755)
+        return path
+
     def test_a_trial(self):
         """The toy can move the top of a block. It has no through points and no patterns, so it stops at those."""
         cli, toy = TOOLS
-        other = self.folder / "other"
-        # The same kernel under another name. Only the greeting has the name in it.
-        other.write_text(
-            f"#!{sys.executable}\nimport subprocess, sys\nwith subprocess.Popen([{str(toy)!r}], stdout=-1) as child:\n"
-            "    for line in child.stdout:\n"
-            "        sys.stdout.buffer.write(line.replace(b'\"kernel\":\"toy\"', b'\"kernel\":\"other\"'))\n        sys.stdout.flush()\n"
-        )
-        other.chmod(0o755)
+        other = self.toy_as("other", "other")
         idle = self.folder / "idle"
         idle.write_text(f"#!/bin/sh\nLUPABENCH_TOY_JOB=none exec {toy}\n")
         idle.chmod(0o755)
@@ -445,10 +459,24 @@ class Trial(unittest.TestCase):
         ):
             self.assertIn(line, done.stdout)
 
+    def test_two_versions_of_a_kernel(self):
+        """A file of either of them is their own for both, and another kernel reads what they save."""
+        run = f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r}); import trial; trial.step_edges.fault = lambda data: None; trial.main()"
+        words = [sys.executable, "-B", "-c", run, self.write(), "--cli", TOOLS[0], "--output", self.folder / "out", "--rounds", "1", "--hosts"]
+        for name, path in (("new", TOOLS[1]), ("old", self.toy_as("old", "toy reader")), ("third", self.toy_as("third", "third"))):
+            words += ["--kernel", name, path, "-", "https://example.org", "0" * 40]
+        done = subprocess.run([*map(str, words)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        report = json.loads((self.folder / "out/trial.json").read_bytes())
+        self.assertEqual({k["name"]: (k["reader"], k["same"]) for k in report["kernels"]}, dict(new=("third", ["new", "old"]), old=("third", ["new", "old"]), third=("new", ["third"])))
+        self.assertRegex(done.stdout, r"\| post \| \d+ \| new \| [^|]+ \| 4 of 7 ¹ \| 4 of 7 ¹ \| 4 of 7 \|")
+
     def test_one_kernel_is_not_enough(self):
         words = [sys.executable, "-B", ROOT / "tools/trial.py", self.write(), "--cli", TOOLS[0], "--output", self.folder / "out"]
         done = subprocess.run([*map(str, words), "--kernel", "toy", str(TOOLS[1]), "-", "x", "0" * 40], capture_output=True, text=True)
         self.assertIn("another kernel has to read what one writes", done.stderr)
+        two = [word for name, path in (("toy", TOOLS[1]), ("old", self.toy_as("old", "toy reader"))) for word in ("--kernel", name, str(path), "-", "x", "0" * 40)]
+        self.assertIn("another kernel has to read what one writes", subprocess.run([*map(str, words), *two], capture_output=True, text=True).stderr)
         done = subprocess.run([*map(str, words), "--kernel", "none", "/bin/true", "-", "x", "0" * 40], capture_output=True, text=True)
         self.assertIn("does not say hello", done.stderr)
         self.assertEqual(done.returncode, 1)

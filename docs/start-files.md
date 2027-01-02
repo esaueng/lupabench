@@ -42,7 +42,7 @@ It is chosen here, before any job runs, and then every kernel gets the same one.
 quietly get the file that everybody can read.
 
 The kernel whose files were taken least often so far comes first. So one that cannot write some of the parts catches up on the others, and no kernel has many more files of its own
-than another. Between equals the name of the part decides, as a coin would. A part without such a file has no jobs. They are [missing](answers.md#missing-jobs), and not failed.
+than another. Two versions of a kernel share its turns. Between equals the name of the part decides, as a coin would. A part without such a file has no jobs. They are [missing](answers.md#missing-jobs), and not failed.
 
 ## What comes out
 
@@ -52,11 +52,11 @@ All of it is in `results/start-files`:
 |---|---|
 | `start-files.md` | The tables: what each kernel wrote, who reads whose files, and every file that is not good |
 | `start-files.json` | The index. It has the same for each part and kernel: SHA-256, size, what each kernel found in it, and the file that jobs start from |
-| `*/files/KERNEL/PART.step` | The files. The folder above is named after all that they depend on, so a run that has been done is not done again |
+| `*/files/KERNEL/PART.step` | The files. The folder above is named after all that they depend on, so a run that has been done is not done again. If a kernel saves a part that it could not save the last time, all files are read again |
 | `*/built`, `*/readings` | The ledger of each run |
 
 **The files are not kept in this repository**, because they are large. The same build of a kernel writes the same bytes again: the date is the only thing that changes, and it is set to the first of January 2000. So
-the index says whether a file is still the same. It also knows the answer that each part was held to. This asks whether it still belongs to the designs, and needs no kernel:
+the index says whether a file is still the same. It also knows the answer that each part was held to. This asks whether it still belongs to the designs, and they to their answers. It needs no kernel:
 
 ```sh
 python3 -B tools/start_files.py designs/*.json --check results/start-files/start-files.json                     # with --files FOLDER it looks at the files too

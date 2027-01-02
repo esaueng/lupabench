@@ -89,22 +89,30 @@ fn run_for(id: &str, job: &Value, habit: &str, timeout: Duration) -> Row {
 }
 
 fn run_in(suite: Suite, id: &str, job: &Value, habit: &str, timeout: Duration) -> Row {
+    run_with(suite, id, job, &config(suite, habit, timeout))
+}
+
+fn run_with(suite: Suite, id: &str, job: &Value, config: &Config) -> Row {
     let path = folder(&format!("{id}.json"));
     std::fs::write(&path, job.to_string()).unwrap();
+    let id = id.to_owned();
+    evaluate(&CaseFile { id, path }, suite, config).row
+}
+
+fn config(suite: Suite, habit: &str, timeout: Duration) -> Config {
     let toy = |habit: &str| {
         let habit = format!("LUPABENCH_TOY_JOB={habit}");
         Adapter::new(vec!["env".to_owned(), habit, TOY.to_owned()])
     };
-    let config = Config {
+    Config {
         adapter: toy(habit),
+        kernel: None,
         // Only what is saved in a job has to be read by another kernel.
         reference_adapter: (suite == Suite::Job).then(|| toy("")),
         abc: None,
         tolerances: Tolerances::default(),
         timeout,
-    };
-    let id = id.to_owned();
-    evaluate(&CaseFile { id, path }, suite, &config).row
+    }
 }
 
 fn run(id: &str, habit: &str) -> Row {
@@ -404,6 +412,28 @@ fn a_kernel_that_reads_its_own_file_is_marked() {
     job["start"] = json!({"history": block("own"), "expected": answer(10.0), "by": "toy"});
     let row = run_as("own", &job, "");
     assert_eq!(row.verdict, Verdict::ReferenceInvalid);
+}
+
+/// It did greet when the run began. Without that, nobody can say whose file it is.
+#[test]
+fn a_kernel_that_does_not_even_greet_has_its_own_file_all_the_same() {
+    let text = block("mum").to_string();
+    std::fs::write(folder("mum.step"), &text).unwrap();
+    let mut job = job("mum");
+    job["start"] =
+        json!({"file": digest(text.as_bytes()), "expected": answer(10.0), "by": "toy reader"});
+    for (kernel, own) in [
+        (Some("toy"), Some(true)),
+        (Some("toys"), Some(false)),
+        (None, None),
+    ] {
+        let mut config = config(Suite::Job, "", Duration::from_secs(60));
+        config.adapter = Adapter::new(vec!["false".to_owned()]);
+        config.kernel = kernel.map(str::to_owned);
+        let row = run_with(Suite::Job, "mum", &job, &config);
+        assert_eq!(row.verdict, Verdict::Crash, "{row:?}");
+        assert_eq!(row.start_file.map(|file| file.own), own, "{kernel:?}");
+    }
 }
 
 #[test]

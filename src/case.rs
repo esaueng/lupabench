@@ -67,6 +67,9 @@ pub fn load(id: &str, text: &str) -> Result<Case, ReadError> {
 pub struct Config {
     /// The kernel under test.
     pub adapter: Adapter,
+    /// What it called itself when the run began, if it was asked. A job that it does not even
+    /// greet may start from a file of its own.
+    pub kernel: Option<String>,
     /// The reference reader for STEP references (by default the kernel
     /// under test, which the ledger then marks as self-read).
     pub reference_adapter: Option<Adapter>,

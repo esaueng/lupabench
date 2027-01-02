@@ -12,9 +12,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import design
 import settle
 import start_files
-from suites import encode
+from suites import encode, write_suite
 
 TOOLS = [Path(word).resolve() for word in sys.argv[1:]]
 sys.argv = sys.argv[:1]
@@ -30,12 +31,13 @@ def post(name, tall):
         "steps": [{"id": "post", "type": "extrude", "operation": "new", "from": 0, "to": "tall", "sketch": sketch}],
     }
     points = [[[1, 1, tall - 0.5], True], [[1, 1, tall + 0.5], False], [[19.5, 6, 9], True], [[20.5, 6, 9], False]]
-    answer = dict(volume=240 * tall, area=480 + 64 * tall, bbox=dict(min=[0, 0, 0], max=[20, 12, tall]), shells=1, clearance=0.5, points=dict(post=points))
+    answer = dict(volume=240 * tall, area=480 + 64 * tall, bbox=dict(min=[0, 0, 0], max=[20, 12, tall]), shells=1, clearance=0.5, points=dict(post=points),
+                  history=settle.digest(design.history(doc)))
     return doc, dict(parts={name: settle.signed(answer)})
 
 
 # The toy under another name. `proud` writes files that only it can read, and `bent` ends its files in a way that the test takes for a fault.
-# `lazy` builds nothing from a history, and `tired` saves nothing.
+# `lazy` builds nothing from a history, and `tired` saves nothing. Nor does `moody`, as long as there is a file with its name.
 PROXY = """#!{python}
 import json, pathlib, subprocess, sys, tempfile
 name, habit = {name!r}, {habit!r}
@@ -46,7 +48,7 @@ with subprocess.Popen([{toy!r}], stdin=-1, stdout=-1) as child:
             with tempfile.NamedTemporaryFile(delete=False) as plain:
                 plain.write(data[5:])
             asked["files"] = [plain.name]
-        if habit == "tired" and asked["op"] == "export":
+        if asked["op"] == "export" and (habit == "tired" or habit == "moody" and pathlib.Path(__file__).with_name(habit).exists()):
             asked["file"] = "/nowhere/at/all"
         child.stdin.write(json.dumps(asked).encode() + b"\\n")
         child.stdin.flush()
@@ -84,9 +86,9 @@ class Sorting(unittest.TestCase):
         words = {state[0]: state for state in start_files.STATES}
         return {f"part-{n:03}": dict(files={name: dict(state=words[c]) for name, c in zip("abc", some) if c != "-"}) for n, some in enumerate(states)}
 
-    def chosen(self, *states):
+    def chosen(self, *states, kind="abc"):
         parts = self.parts(*states)
-        start_files.choose(parts)
+        start_files.choose(parts, dict(zip("abc", kind)))
         return "".join(part["start"] or "-" for part in parts.values())
 
     def test_they_take_turns(self):
@@ -105,6 +107,11 @@ class Sorting(unittest.TestCase):
     def test_one_that_had_no_file_catches_up(self):
         made = self.chosen(*["g-g"] * 6, *["ggg"] * 6)
         self.assertEqual({name: made.count(name) for name in "abc"}, dict(a=4, b=4, c=4))
+
+    def test_two_versions_share_the_turns_of_their_kernel(self):
+        made = self.chosen(*["ggg"] * 40, kind="aab")
+        self.assertEqual({name: made.count(name) for name in "abc"}, dict(a=10, b=10, c=20))
+        self.assertEqual(self.chosen(*["gg-"] * 4, kind="aab").count("a"), 2)
 
     def test_a_part_keeps_its_file_whatever_comes_after(self):
         some = ["ggg", "gdg", "-gg", "ugb", "ggg"]
@@ -205,6 +212,39 @@ class Whole(unittest.TestCase):
         again = self.run_with(*kernels, designs=[*self.designs, unsettled])
         self.assertEqual((again.returncode, again.stderr, again.stdout), (0, "", done.stdout))
 
+    def test_a_file_that_comes_later_is_read_too(self):
+        """A kernel can fail once to save a part. What was read before is no answer for the files of the next run."""
+        (self.folder / "moody").touch()
+        kernels = [("toy", TOOLS[1]), self.kernel("other"), self.kernel("moody", habit="moody")]
+        run = lambda: self.run_with(*kernels, designs=self.designs[:1])
+        states = lambda: {name: file["state"] for name, file in json.loads((self.folder / "out/start-files.json").read_bytes())["parts"]["post-0"]["files"].items()}
+        self.assertEqual(run().returncode, 0)
+        self.assertEqual(states(), dict(other="good", toy="good"))
+        (self.folder / "moody").unlink()
+        again = run()
+        self.assertEqual((again.returncode, again.stderr), (0, "readings: moody\nreadings: other\nreadings: toy\n"))
+        self.assertEqual(states(), dict(moody="good", other="good", toy="good"))
+        # Another file in the place of one that they have read.
+        report = json.loads((self.folder / "out/start-files.json").read_bytes())
+        path = self.folder / "out" / report["folder"] / "files/moody/post-0.step"
+        path.write_bytes(b"proud" + path.read_bytes())
+        self.assertEqual(run().returncode, 0)
+        self.assertEqual(states(), dict(moody="disputed", other="good", toy="good"))
+
+    def test_the_judge_knows_whose_file_it_is_before_a_job(self):
+        """This one answers once, when the run begins, and is never heard of again."""
+        path, heard = self.folder / "mum", self.folder / "heard"
+        path.write_text(f"#!/bin/sh\n[ -e '{heard}' ] && exit 1\n: > '{heard}'\nexec '{TOOLS[1]}'\n")
+        path.chmod(0o755)
+        file, answer = self.folder / "any.step", json.loads((self.folder / "answers/post-0.json").read_bytes())["parts"]["post-0"]
+        file.write_text("any")
+        writers = [start_files.Kernel(name, None, name, "1", True) for name in ("toy", "other")]
+        write_suite(self.folder / "suite", "job", "designs", "Apache-2.0", start_files.jobs({("post-0", k.name): file for k in writers}, {"post-0": answer}, writers))
+        words = [TOOLS[0], "run", "--suite", self.folder / "suite", "--adapter", path, "--reference-adapter", self.kernel("other")[1], "--output", self.folder / "run"]
+        subprocess.run([*map(str, words)], check=True, capture_output=True)
+        rows = json.loads((self.folder / "run/ledger.json").read_bytes())["rows"]
+        self.assertEqual({row["id"]: (row["verdict"], row["start_file"]["own"]) for row in rows}, {"post-0--by-other": ("crash", False), "post-0--by-toy": ("crash", True)})
+
     def test_an_index_belongs_to_its_designs(self):
         kernels = [("toy", TOOLS[1]), self.kernel("other")]
         self.assertEqual(self.run_with(*kernels, designs=self.designs[:2]).returncode, 0)
@@ -232,6 +272,12 @@ class Whole(unittest.TestCase):
         self.assertEqual([*start_files.faults(report, answers)], [
             "post-0: no job can start from the file of nobody", "post-1: its answer is another one now", f"post-1: no job can start from the file of {start}"])
         self.assertEqual([*start_files.faults(dict(format="another"), answers)], ["it is no index of start files"])
+        # A design that was changed, and has the answer of before.
+        self.write("post-1", post("post-1", 50)[0])
+        words = [sys.executable, "-B", ROOT / "tools/start_files.py", *self.designs[:2], "--check", index]
+        done = subprocess.run([*map(str, words)], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("answers/post-1.json was settled for another version of the design", done.stderr)
 
     def test_a_kernel_without_jobs_is_only_named(self):
         """The one of these has no jobs at all, and the other one saves no files."""
@@ -255,6 +301,8 @@ class Whole(unittest.TestCase):
         changed["parts"]["post-0"]["volume"] += 1
         self.write("post-0", doc, changed)
         self.assertIn("is not as it was settled", self.run_with(*kernels).stderr)
+        self.write("post-0", post("post-0", 41)[0], answers)
+        self.assertIn("was settled for another version of the design", self.run_with(*kernels).stderr)
         words = [sys.executable, "-B", ROOT / "tools/start_files.py", self.designs[1], "--cli", TOOLS[0]]
         self.assertIn("it takes --check, or --cli, --kernel and --output", subprocess.run([*map(str, words)], capture_output=True, text=True).stderr)
         self.assertIn("none of these designs has a settled answer", self.run_with(*kernels, designs=[self.write("new", post("new", 30)[0])]).stderr)

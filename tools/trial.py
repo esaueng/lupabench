@@ -61,6 +61,17 @@ WAITS = dict(
 Kernel = namedtuple("Kernel", "name adapter program source commit version jobs called")
 
 
+def same(one, other):
+    """Whether two kernels are one, such as two versions of it. Some adapters add a word to its name. The judge goes by the first one too."""
+    return one.called.split()[0] == other.called.split()[0]
+
+
+def reader(k, kernels):
+    """Who reads what a kernel saves in a job: the next one in turn that is another kernel."""
+    i = kernels.index(k)
+    return next(one for one in kernels[i + 1 :] + kernels[:i] if not same(k, one))
+
+
 # The files to start from.
 
 
@@ -103,8 +114,8 @@ def fits(k, path, answer):
 
 def files(kernels, designs, folder):
     """A file for each design with its writer, if there is one, and the kernels that came before and could not. They take turns. The faces in
-    the file have to fit together, and any other kernel has to find the design in it. One that does not is no reason to pass over a file:
-    its jobs will show that."""
+    the file have to fit together, and any other kernel has to find the design in it. Another version of the writer is no other kernel. One that
+    does not find it is no reason to pass over a file: its jobs will show that."""
     folder.mkdir(exist_ok=True)
     out = {}
     for turn, (doc, _, answers) in enumerate(designs):
@@ -116,7 +127,7 @@ def files(kernels, designs, folder):
                 found["passed"][writer.name] = "could not save it"
             elif why := step_edges.fault(path.read_bytes()):
                 found["passed"][writer.name] = f"saved a file in which {why}"
-            elif not any(fits(reader, path, answers["parts"][doc["id"]]) for reader in others):
+            elif not any(fits(reader, path, answers["parts"][doc["id"]]) for reader in others if not same(reader, writer)):
                 found["passed"][writer.name] = "saved a file in which no other kernel finds the part"
             else:
                 found |= dict(file=dict(kernel=writer.name, bytes=path.stat().st_size), data=path.read_bytes(), by=writer.called)
@@ -249,14 +260,15 @@ def tasks(report):
     if passed := [f"- `{name}`: {n} {why}." for name, d in report["designs"].items() for n, why in d["passed"].items()]:
         lines += ["Files that were passed over:", "", *passed, ""]
     rows = [["Design", "Steps", "STEP file from", "Size", *(f"{n}: jobs right" for n in names), *(f"{n}: the whole job" for n in names)]]
+    versions = {k["name"]: k["same"] for k in report["kernels"]}
     for name, d in report["designs"].items():
-        own = lambda n: " ¹" if d["file"] and d["file"]["kernel"] == n else ""
+        own = lambda n: " ¹" if d["file"] and d["file"]["kernel"] in versions[n] else ""
         jobs = {n: {split(r["id"])[1]: r for r in report["results"][n][DESKTOP] if split(r["id"])[0] == name} for n in names}
         right_ones = [f"{share([*jobs[n].values()])}{own(n)}" for n in names]
         whole = [stopped(jobs[n]["whole"]) if "whole" in jobs[n] else "missing" for n in names]
         file = [d["file"]["kernel"], f"{d['file']['bytes'] / 1000:,.0f} kB"] if d["file"] else ["none", "–"]
         rows.append([name, d["steps"], *file, *right_ones, *whole])
-    return [*lines, *table(*rows), "¹ It read a file that it wrote itself.", ""]
+    return [*lines, *table(*rows), "¹ It read a file that it wrote itself, or another version of it did.", ""]
 
 
 def stopped(row):
@@ -383,13 +395,13 @@ def main():
     for name, adapter, program, source, commit in sorted(options.kernel):
         adapter, program = Path(adapter).resolve(), None if program == "-" else Path(program).resolve()
         hello = next(iter(talk(adapter, dict(op="hello"))), {})
-        if hello.get("status") != "hello":
+        if hello.get("status") != "hello" or not hello["kernel"].split():
             # Better no comparison than one that lacks a kernel that somebody asked for. Nothing has run yet.
             raise ValueError(f"{adapter} does not say hello, so it is no adapter")
         kernels.append(Kernel(name, adapter, program, source, commit, hello["version"], "export" in hello.get("jobs", []), hello["kernel"]))
     able = [k for k in kernels if k.jobs]
-    if len(able) < 2:
-        raise ValueError("another kernel has to read what one writes, so two that take jobs are needed")
+    if all(same(k, able[0]) for k in able):
+        raise ValueError("another kernel has to read what one writes, so two that take jobs and are not the same are needed")
     designs = []
     for path in sorted(options.designs):
         doc, plan = design_jobs.read(path)
@@ -407,12 +419,12 @@ def main():
         with served(next(k.program for k in able if k.program), host, options.output) as (_, what):
             about[host] = host_name(what["agent"])
     scripts = [WATCH, *(WASM / name for name in webassembly.SCRIPTS)]
-    turns = [(i, k, host) for i, k in enumerate(able) for host in about if host == DESKTOP or k.program]
+    turns = [(k, host) for k in able for host in about if host == DESKTOP or k.program]
     for r in range(options.rounds):
-        for i, k, host in turns[r % len(turns) :] + turns[: r % len(turns)]:
+        for k, host in turns[r % len(turns) :] + turns[: r % len(turns)]:
             tag = used(suite / "manifest.json", k.adapter if host == DESKTOP else k.program, *scripts)
             folder = work / f"{k.name}-{host}-{tag}-{options.jobs}-{r + 1}"
-            rows.setdefault((k.name, host), []).append(ran(options, k, host, suite, able[(i + 1) % len(able)], folder))
+            rows.setdefault((k.name, host), []).append(ran(options, k, host, suite, reader(k, able), folder))
     results = {k.name: {} for k in able}
     for (name, host), rounds in sorted(rows.items(), key=lambda x: [*about].index(x[0][1])):
         results[name][host] = [result(some) for some in zip(*rounds, strict=True)]
@@ -431,7 +443,8 @@ def main():
                 source=k.source,
                 commit=k.commit,
                 jobs=k.jobs,
-                reader=able[(able.index(k) + 1) % len(able)].name if k in able else None,
+                same=[one.name for one in able if same(k, one)],
+                reader=reader(k, able).name if k in able else None,
                 files={DESKTOP: size(k.adapter), "wasm": size(k.program)},
             )
             for k in kernels

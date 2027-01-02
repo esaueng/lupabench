@@ -847,6 +847,18 @@ fn near(before: &Body, after: &Body, share: f64) -> bool {
         && before.bbox.max_bound_difference(&after.bbox) <= share * before.bbox.diagonal()
 }
 
+/// Who wrote the file, if it is known whose it is. A kernel that said its name when the run began
+/// need not say it again.
+fn start_file(by: String, config: &Config, hello: &Result<Response, Failure>) -> Option<StartFile> {
+    let now = match hello {
+        Ok(Response::Hello { kernel, .. }) => Some(kernel),
+        _ => None,
+    };
+    let kernel = config.kernel.as_ref().or(now)?;
+    let own = plain_name(&by) == plain_name(kernel);
+    Some(StartFile { by, own })
+}
+
 /// Run a job up to its first wrong step.
 pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluated {
     let id = out.row.id.clone();
@@ -859,10 +871,7 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
     out.row.features = first + later;
     out.row.planned = Some(job.steps.len());
     let hello = config.adapter.call(&Request::Hello, config.timeout);
-    out.row.start_file = job.by.map(|by| {
-        let own = matches!(&hello, Ok(Response::Hello { kernel, .. }) if plain_name(kernel) == plain_name(&by));
-        StartFile { by, own }
-    });
+    out.row.start_file = job.by.and_then(|by| start_file(by, config, &hello));
     let mut without = |mut row: Row| {
         row.features = out.row.features;
         row.planned = out.row.planned;
