@@ -319,6 +319,15 @@ pub(crate) fn of_refusal(
     })
 }
 
+/// How long a request may take that is done once more: no less than it had before. A finer mesh
+/// has more time than a first one, or less when the limit of a case is long.
+fn once_more(request: &Request, timeout: Duration) -> Duration {
+    match request {
+        Request::Measure { .. } => patience(timeout).max(timeout),
+        _ => timeout,
+    }
+}
+
 /// A folder for the files of one job. It is gone when the job ends.
 struct Folder(PathBuf);
 
@@ -453,8 +462,7 @@ impl Runner<'_> {
         let mut last = None;
         for request in &self.made {
             let looks = matches!(request, Request::Measure { .. });
-            let limit = if looks { patience(timeout) } else { timeout };
-            match session.ask(request, limit) {
+            match session.ask(request, once_more(request, timeout)) {
                 Ok(Response::Done { .. }) if !looks => {}
                 Ok(answer) if looks => last = Some(answer),
                 other => return Err(lost(format!("{other:?}"))),
@@ -1041,4 +1049,24 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
     out.row.ms = steps.iter().map(|step| step.ms).sum();
     out.row.steps = steps;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_done_once_more_has_no_less_time_than_before() {
+        let options = Options {
+            deflection: 0.1,
+            mesh: true,
+        };
+        let look = Request::Measure { options };
+        let minutes = |n: u64| Duration::from_secs(60 * n);
+        // A finer mesh has up to ten minutes, and a first one has the limit of a case.
+        for (limit, expected) in [(1, 5), (5, 10), (30, 30)] {
+            assert_eq!(once_more(&look, minutes(limit)), minutes(expected));
+            assert_eq!(once_more(&Request::Cancel, minutes(limit)), minutes(limit));
+        }
+    }
 }
