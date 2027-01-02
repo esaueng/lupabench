@@ -15,7 +15,10 @@
 //! `crash` ends in an edit,
 //! `blind`, `mute`, `dazed` and `faint` no longer show their part once they have refused an edit,
 //! `restless` spoils its part when it saves it, `uneasy` does so by less than a millionth,
-//! `worn` writes a file that is a bit off.
+//! `worn` writes a file that is a bit off. With `quits`, `hangs` and `floods` it ends, takes
+//! for ever or says far too much when it is asked for a finer mesh, and with `late` only once
+//! it has saved a part that it had edited. `hasty` does an edit twice when nobody has looked
+//! at the part before.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -171,6 +174,11 @@ struct Job {
     part: Option<History>,
     /// Whether it has refused an edit.
     refused: bool,
+    /// Whether anybody has looked at the part, and the coarsest mesh that was asked for.
+    seen: bool,
+    coarsest: f64,
+    /// One once it has edited its part, and two once it has saved it after that.
+    stage: u8,
 }
 
 impl Job {
@@ -231,6 +239,9 @@ impl Job {
                 }
             }
             end += dot(*by, up);
+            if habit("hasty") && !self.seen {
+                end += dot(*by, up);
+            }
             if end <= *from {
                 if habit("yes") {
                     end = *from + 1.0;
@@ -247,6 +258,7 @@ impl Job {
             }
         }
         *to = end;
+        self.stage = self.stage.max(1);
         Response::Done { ms: Some(0.0) }
     }
 
@@ -260,6 +272,32 @@ impl Job {
             Response::Ok { .. } => {
                 self.part = Some(part);
                 Response::Done { ms: Some(0.0) }
+            }
+            other => other,
+        }
+    }
+
+    /// Show the part. It is flat, so nobody would ask for a finer mesh. With a volume that is
+    /// not quite that of the mesh they do.
+    fn show(&mut self, options: Options, response: Response) -> Response {
+        let finer = options.deflection < self.coarsest / 3.0 && (self.stage == 2 || !habit("late"));
+        self.coarsest = self.coarsest.max(options.deflection);
+        self.seen = true;
+        if finer && habit("quits") {
+            eprintln!("toy adapter: no room for a finer mesh");
+            std::process::exit(101);
+        }
+        if finer && habit("hangs") {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        if finer && habit("floods") {
+            let reason = "a triangle ".repeat(200_000);
+            return refused("measure", reason, Refuser::Kernel);
+        }
+        match response {
+            Response::Ok { mut body } if ["quits", "hangs", "floods"].into_iter().any(habit) => {
+                body.volume *= 1.0 + 1e-8;
+                Response::Ok { body }
             }
             other => other,
         }
@@ -314,11 +352,17 @@ impl Job {
             {
                 response
             }
-            Request::Measure { options } => self.part.as_ref().map_or_else(
-                || refused("measure", "there is no part".to_owned(), Refuser::Kernel),
-                |part| measured(part, options),
-            ),
+            Request::Measure { options } => {
+                let response = self.part.as_ref().map_or_else(
+                    || refused("measure", "there is no part".to_owned(), Refuser::Kernel),
+                    |part| measured(part, options),
+                );
+                self.show(options, response)
+            }
             Request::Export { file } => {
+                if self.stage == 1 {
+                    self.stage = 2;
+                }
                 let mut copy = self.part.clone();
                 if let (Some(copy), true) = (&mut copy, habit("worn")) {
                     stretch(copy, 5e-5);

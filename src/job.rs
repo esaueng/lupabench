@@ -379,7 +379,15 @@ struct Runner<'a> {
     now: Analytic,
     /// What the kernel said about it last.
     said: Option<Body>,
+    /// How the part in the process was made: what it was opened from, and the edits since then.
+    made: Vec<Request>,
+    /// Why a finer mesh has failed. No other one is asked for then.
+    no_finer: Option<Failure>,
+    /// Whether the process ended with it.
+    gone: bool,
     folder: Folder,
+    /// How many files there are in it.
+    files: usize,
     /// The file that was saved last, and both of these at that time.
     file: PathBuf,
     saved: (Analytic, Option<Body>),
@@ -401,14 +409,71 @@ impl Runner<'_> {
     /// Ask in the process of the job, and start one if there is none. After a failure it is
     /// gone, and the part with it.
     fn ask(&mut self, request: Request) -> (Result<Response, Failure>, f64) {
+        if matches!(request, Request::Open { .. }) {
+            // Whatever was there is needed no more.
+            self.gone = false;
+            self.made.clear();
+        }
+        if let Err(failure) = self.ready() {
+            return (Err(failure), 0.0);
+        }
         let start = Instant::now();
         let timeout = self.config.timeout;
         let answer = self.session().and_then(|s| s.ask(&request, timeout));
+        let ms = since(start);
+        self.keep_made(&request, &answer);
         self.sent.push(request);
         if answer.is_err() {
             self.session = None;
         }
-        (answer, since(start))
+        (answer, ms)
+    }
+
+    fn keep_made(&mut self, request: &Request, answer: &Result<Response, Failure>) {
+        if matches!(request, Request::Open { .. } | Request::Edit { .. })
+            && matches!(answer, Ok(Response::Done { .. }))
+        {
+            self.made.push(request.clone());
+        }
+    }
+
+    /// Have the part there again after a finer mesh has ended its process. That mesh is the
+    /// benchmark's own wish and no part of the job, so its steps are done once more in a new
+    /// process. If they do not make the same part there, nobody can say how the job would have
+    /// gone on.
+    fn ready(&mut self) -> Result<(), Failure> {
+        if !std::mem::take(&mut self.gone) {
+            return Ok(());
+        }
+        let timeout = self.config.timeout;
+        let mut session = self.config.adapter.start()?;
+        let lost = |what: String| Failure::Lost(format!("the same steps once more: {what}"));
+        for request in &self.made {
+            match session.ask(request, timeout) {
+                Ok(Response::Done { .. }) => {}
+                other => return Err(lost(format!("{other:?}"))),
+            }
+        }
+        // As it was asked before. Some kernels work out a volume from the mesh.
+        let options = Options {
+            deflection: self.now.deflection(&self.config.tolerances),
+            mesh: true,
+        };
+        match session.ask(&Request::Measure { options }, timeout) {
+            Ok(Response::Ok { body }) if self.said.as_ref().is_some_and(|b| still(b, &body)) => {
+                self.session = Some(session);
+                Ok(())
+            }
+            Ok(Response::Ok { .. }) => Err(lost("another part".to_owned())),
+            other => Err(lost(format!("{other:?}"))),
+        }
+    }
+
+    /// A name for a file that is not there yet. A part may have to be opened from an earlier
+    /// one again.
+    fn new_file(&mut self, name: &str) -> PathBuf {
+        self.files += 1;
+        self.folder.0.join(format!("{name}-{}.step", self.files))
     }
 
     fn session(&mut self) -> Result<&mut Session, Failure> {
@@ -440,22 +505,22 @@ impl Runner<'_> {
             Ok(Response::Ok { body }) => body,
             other => return self.failed(other),
         };
-        let mut lost = None;
         let (own, unmeasured) = measured_by(tol, Some(deflection), &body, |options| {
+            // One that failed can have taken ten minutes, and the next one would do the same.
+            if let Some(failure) = &self.no_finer {
+                return Err(failure.clone());
+            }
             let Some(session) = &mut self.session else {
                 return Err(Failure::Protocol("the job has ended".to_owned()));
             };
             let answer = session.ask(&Request::Measure { options }, patience(config.timeout));
             if let Err(failure) = &answer {
-                lost = Some(failure.clone());
+                self.no_finer = Some(failure.clone());
+                self.gone = true;
                 self.session = None;
             }
             answer
         });
-        // A finer mesh may fail. The part of the job must be there after it.
-        if let Some(failure) = lost {
-            return self.failed(Err(failure));
-        }
         let reference = Reference::Analytic(self.now.clone());
         let judged = judge_measured(&body, own, &reference, tol, deflection, fnv1a(self.id));
         let mut row = self.row(Verdict::Match, "");
@@ -590,7 +655,7 @@ impl Runner<'_> {
     /// Start an edit, give it up, and see that the part is there and unchanged. A kernel that
     /// does not hear a cancel, or not soon, loses its process, and a new one opens a saved copy.
     fn cancel(&mut self, features: &[Feature], after: Duration, expected: &Analytic) -> Outcome {
-        let copy = self.folder.0.join("copy.step");
+        let copy = self.new_file("copy");
         let ms = match self.write(&copy) {
             Ok(ms) => ms,
             Err(outcome) => return outcome,
@@ -615,6 +680,9 @@ impl Runner<'_> {
         let edit = Request::Edit {
             history: on_part(self.id, features),
         };
+        if let Err(failure) = self.ready() {
+            return Outcome::of(self.failed(Err(failure)), 0.0);
+        }
         let hears = self.can("cancel");
         let timeout = self.config.timeout;
         let start = Instant::now();
@@ -713,7 +781,8 @@ impl Runner<'_> {
     /// Save the part. Another kernel has to find it in the file, and it has to be here still.
     fn save(&mut self) -> Outcome {
         self.saved = (self.now.clone(), self.said.clone());
-        let file = self.file.clone();
+        let file = self.new_file("part");
+        self.file.clone_from(&file);
         match self.write(&file) {
             Ok(ms) => {
                 let mut row = self.read_by_another(file);
@@ -909,7 +978,11 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
         saved: (job.start.clone(), None),
         now: job.start,
         said: None,
+        made: Vec::new(),
+        no_finer: None,
+        gone: false,
         file: folder.0.join("part.step"),
+        files: 0,
         folder,
     };
     let mut steps = Vec::new();

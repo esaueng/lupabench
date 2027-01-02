@@ -57,7 +57,7 @@ the kernel's own mesh. LupaBench checks the whole job before a kernel sees it.
 | `long-disc-1-00000007-2-0` | 7 of 12, edit | `wider` | Wrong: volume |
 ```
 
-Sometimes a job cannot be judged, as when the other kernel fails on a saved file. That is not held against the kernel under test. The report then gives the share twice: of the jobs
+Sometimes a job cannot be judged, as when the other kernel fails on a saved file, or when the part is [lost in a finer mesh](kernel-numbers.md) and does not come out the same a second time. That is not held against the kernel under test. The report then gives the share twice: of the jobs
 that were judged, and with the others counted as failed.
 
 ## When something is given up

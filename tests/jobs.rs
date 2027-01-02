@@ -414,6 +414,77 @@ fn a_kernel_that_reads_its_own_file_is_marked() {
     assert_eq!(row.verdict, Verdict::ReferenceInvalid);
 }
 
+/// What a kernel makes of a job when it fails with the finer mesh that the judge would like.
+fn finer(id: &str, job: &Value, habit: &str) -> Row {
+    let mut config = config(Suite::Job, habit, Duration::from_secs(1));
+    config.adapter.max_stdout = 1 << 20;
+    run_with(Suite::Job, id, job, &config)
+}
+
+/// The judge wants it to look at the kernel's own numbers. The job does not.
+#[test]
+fn a_finer_mesh_that_fails_is_no_failure_of_the_job() {
+    let unmeasured = |row: &Row| {
+        let comparison = row.comparison.as_ref().unwrap();
+        comparison.unmeasured.clone().unwrap_or_default()
+    };
+    for (habit, why) in [
+        ("quits", "Crash"),
+        ("hangs", "Timeout"),
+        ("floods", "more than 1048576 bytes"),
+        // Not before the part was edited and saved, so there is more to do once more.
+        ("quits,late", "Crash"),
+    ] {
+        let id = format!("finer-{}", habit.replace(',', "-"));
+        let mut long = job(&id);
+        // After the last step the row has what another kernel reads.
+        long["steps"].as_array_mut().unwrap().pop();
+        let row = finer(&id, &long, habit);
+        assert_eq!(row.verdict, Verdict::Match, "{habit}: {row:?}");
+        assert_eq!(row.steps.len(), 8, "{habit}");
+        assert!(unmeasured(&row).contains(why), "{habit}: {row:?}");
+        // Nothing comes after the only look.
+        let text = block(&id).to_string();
+        std::fs::write(folder(&format!("{id}.step")), &text).unwrap();
+        let mut short = job(&id);
+        short["start"] = json!({"file": digest(text.as_bytes()), "expected": answer(10.0)});
+        short["steps"] = json!([]);
+        let row = finer(&id, &short, habit);
+        assert_eq!(steps(&row), [("start", Verdict::Match)], "{habit}");
+        assert_eq!(unmeasured(&row).is_empty(), habit.ends_with("late"));
+    }
+}
+
+/// Each is opened again from the file of its time, and not from the newest one.
+#[test]
+fn a_part_comes_back_from_the_file_that_it_was_opened_from() {
+    let mut job = job("earlier");
+    job["steps"] = json!([
+        {"type": "save"},
+        {"type": "reopen"},
+        edit("raise", 3.0, 13.0),
+        {"type": "save"},
+        edit("lower", -1.0, 12.0),
+        {"type": "reopen"},
+        edit("more", 2.0, 15.0),
+        cancel("slow"),
+    ]);
+    let row = finer("earlier", &job, "quits,late");
+    let all = row.steps.iter().all(|step| step.verdict == Verdict::Match);
+    assert!(all && row.steps.len() == 9, "{row:?}");
+}
+
+/// Nobody can say what it would have done without the finer mesh.
+#[test]
+fn a_kernel_that_makes_another_part_the_second_time_is_not_judged() {
+    let row = finer("another", &job("another"), "quits,late,hasty");
+    assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{row:?}");
+    let cause = row.cause.as_deref().unwrap();
+    assert_eq!(cause, "step 6 cancel, part lost in a finer mesh");
+    assert!(row.reason.as_ref().unwrap().contains("another part"));
+    assert!(steps(&row)[..6].iter().all(|step| step.1 == Verdict::Match));
+}
+
 /// It did greet when the run began. Without that, nobody can say whose file it is.
 #[test]
 fn a_kernel_that_does_not_even_greet_has_its_own_file_all_the_same() {

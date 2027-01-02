@@ -131,6 +131,13 @@ fn failure_row(id: &str, failure: &Failure, started: Instant) -> Row {
             r.reason = Some(crate::ledger::short(detail));
             r
         }
+        // Nobody knows what the kernel would have done.
+        Failure::Lost(detail) => {
+            let cause = Some("part lost in a finer mesh".to_owned());
+            let mut r = row(id, Verdict::ReferenceInvalid, cause, started);
+            r.reason = Some(crate::ledger::short(detail));
+            r
+        }
         Failure::Protocol(detail) => {
             let mut r = row(
                 id,
