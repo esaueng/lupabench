@@ -29,7 +29,8 @@ Then each file is one of these:
 
 ## A kernel that reads its own file is marked
 
-- **In the report** its own files have a ¹ and are not in the last column, which counts what it makes of the files of others.
+- **In the report** its own files have a ¹ and are not in the last column. That one counts what it makes of the files of others, and only of those that somebody else finds the part in. So
+  nobody is blamed for a file that may be at fault. With two kernels that leaves nothing to tell them apart, so take three.
 - **In every ledger** of a job that says who wrote its file: `"start": {"file": "9f0c…", "by": "springrep", …}`. Then the row has
   `"start_file": {"by": "springrep", "own": true}`, and `summary.md` gives the share of completed jobs again without those.
 - **Two versions are one kernel.** What counts is the first word of the name that the adapter gives.

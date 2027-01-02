@@ -42,6 +42,7 @@ STATES = dict(
     broken="its faces do not fit together",
 )
 USABLE = ("good", "usable")
+SOUND = (*USABLE, "disputed")
 
 # What a kernel has to offer, of the requests of a job.
 NEEDED = ("open", "edit", "measure", "export")
@@ -121,9 +122,10 @@ def count(parts, name, *states):
     return sum(part["files"].get(name, {}).get("state") in states for part in parts.values())
 
 
-def readings(parts, reader, writer):
-    """What a kernel found in the files of another one, or in its own."""
-    return [part["files"][writer]["read"][reader] for part in parts.values() if writer in part["files"]]
+def readings(parts, reader, writer, *states):
+    """What a kernel found in the files of another one that are in one of these states, or in its own."""
+    files = [part["files"][writer] for part in parts.values() if writer in part["files"]]
+    return [file["read"][reader] for file in files if file["state"] in states]
 
 
 def written(report):
@@ -133,21 +135,32 @@ def written(report):
         # Those that it did not build right are under `none` with the reason.
         built = sum(name in part["files"] or part["none"][name] == UNSAVED for part in parts.values())
         rows.append([name, built, count(parts, name, *STATES), *(count(parts, name, state) for state in STATES), sum(part["start"] == name for part in parts.values())])
-    return [*table(*rows, right=len(rows[0]) - 1), *(f"- **{state.capitalize()}:** {what}." for state, what in STATES.items()), ""]
+    # Two versions of a kernel are not two kernels here.
+    kind = {k["name"]: k["same"][0] for k in report["kernels"]}
+    ready = Counter(len({kind[name] for name, file in part["files"].items() if file["state"] in USABLE}) for part in parts.values())
+    many = lambda n: f"{n} kernels" if n > 1 else "one kernel alone" if n else "no kernel"
+    choice = [["A job could start from the files of", "Parts"], *([many(n), ready[n]] for n in sorted(ready, reverse=True))]
+    return [*table(*rows, right=len(rows[0]) - 1), *(f"- **{state.capitalize()}:** {what}." for state, what in STATES.items()), "", *table(*choice, right=1)]
 
 
 def read(report):
-    """Who reads whose files. What a kernel finds in its own is marked, and is not in the total."""
+    """Who reads whose files. What a kernel finds in its own is marked, and is not in the last column. That one has only files that somebody else
+    finds the part in, so no kernel is blamed for a file that may be at fault."""
     kernels, parts = report["kernels"], report["parts"]
-    share = lambda some: f"{sum(one == RIGHT for one in some):,} of {len(some):,}" if some else "–"
-    rows = [["Read by", *(f"Files from {k['name']}" for k in kernels), "Files of others"]]
+    right = lambda some: sum(one == RIGHT for one in some)
+    share = lambda some: f"{right(some):,} of {len(some):,}" if some else "–"
+    rows = [["Read by", *(f"Files from {k['name']}" for k in kernels), "Of those of others that jobs can start from"]]
     for reader in kernels:
-        own = lambda writer: writer["name"] in reader["same"]
-        cells = {k["name"]: readings(parts, reader["name"], k["name"]) for k in kernels}
-        others = [one for k in kernels if not own(k) for one in cells[k["name"]]]
-        total = f"{share(others)} ({percent(sum(one == RIGHT for one in others) / len(others))})" if others else "–"
-        rows.append([reader["name"], *(share(cells[k["name"]]) + (" ¹" if own(k) and cells[k["name"]] else "") for k in kernels), total])
-    return [*table(*rows, right=len(kernels) + 1), "¹ It reads files of its own. That proves nothing, so they are not in the last column.", ""]
+        seen = lambda writer, *states: readings(parts, reader["name"], writer["name"], *states)
+        own = {k["name"]: " ¹" for k in kernels if k["name"] in reader["same"]}
+        cells = [(share(seen(k, *SOUND)), own.get(k["name"], "")) for k in kernels]
+        others = [one for k in kernels if k["name"] not in own for one in seen(k, *USABLE)]
+        total = f"{share(others)} ({percent(right(others) / len(others))})" if others else "–"
+        rows.append([reader["name"], *(cell + (mark if cell != "–" else "") for cell, mark in cells), total])
+    notes = ["¹ It reads files of its own. That proves nothing, so they are not in the last column."]
+    if broken := sum(count(parts, k["name"], "broken") for k in kernels):
+        notes.append(f"Broken files are not in this table: {broken}.")
+    return [*table(*rows, right=len(kernels) + 1), " ".join(notes), ""]
 
 
 def trouble(report):
@@ -164,12 +177,12 @@ def trouble(report):
         if len(rows) > NAMED + 1:
             lines += [f"The index names {len(rows) - 1 - NAMED} more.", ""]
     for some, what in (
-        ([name for name, part in report["parts"].items() if not part["start"]], "no file that a job could start from, so their jobs are missing"),
-        (report["unsettled"], "no settled answer, so nobody can say what a file should hold"),
+        ([name for name, part in report["parts"].items() if not part["start"]], "Parts without a file that a job could start from. Their jobs are missing"),
+        (report["unsettled"], "Parts without a settled answer. Nobody can say what a file of theirs should hold"),
     ):
         if some:
             more = f", and {len(some) - NAMED} more" if len(some) > NAMED else ""
-            lines += [f"**{len(some)} parts have {what}:** {', '.join(f'`{name}`' for name in some[:NAMED])}{more}.", ""]
+            lines += [f"{what} ({len(some)}): {', '.join(f'`{name}`' for name in some[:NAMED])}{more}.", ""]
     return lines
 
 

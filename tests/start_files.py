@@ -111,6 +111,19 @@ class Sorting(unittest.TestCase):
         for n in range(len(some)):
             self.assertTrue(self.chosen(*some).startswith(self.chosen(*some[:n])))
 
+    def test_nobody_is_blamed_for_a_file_at_fault(self):
+        """And what a kernel finds in its own files counts nowhere."""
+        right, wrong = start_files.RIGHT, "refused"
+        made = {
+            "one": dict(a=("good", [right, right, right]), b=("usable", [wrong, right, right])),
+            "two": dict(a=("disputed", [right, wrong, wrong]), b=("broken", [wrong, right, wrong])),
+            "three": dict(a=("usable", [wrong, wrong, right])),
+        }
+        parts = {name: dict(files={k: dict(state=state, read=dict(zip("abc", found))) for k, (state, found) in files.items()}) for name, files in made.items()}
+        text = "\n".join(start_files.read(dict(parts=parts, kernels=[dict(name=name, same=[name]) for name in "abc"])))
+        for line in ("| a | 2 of 3 ¹ | 0 of 1 | – | 0 of 1 (0.0%) |", "| b | 1 of 3 | 1 of 1 ¹ | – | 1 of 2 (50.0%) |", "| c | 2 of 3 | 1 of 1 | – | 3 of 3 (100.0%) |", "Broken files are not in this table: 1."):
+            self.assertIn(line, text)
+
     def test_two_versions_are_one_kernel(self):
         kernel = lambda called: start_files.Kernel("any", None, called, "1", True)
         self.assertTrue(start_files.same(kernel("toy"), kernel("toy reader")))
@@ -176,10 +189,13 @@ class Whole(unittest.TestCase):
             "| tired | 4 | 0 | 0 | 0 | 0 | 0 | 0 |",
             "| lazy | 0 | 0 | 0 | 0 | 0 | 0 | 0 |",
             # Those of the same kernel, whatever its version, are marked and not in the total.
-            "| toy | 4 of 4 | – | 4 of 4 ¹ | 4 of 4 | 0 of 4 | – | 4 of 4 ¹ | 8 of 12 (66.6%) |",
-            "| proud | 4 of 4 | – | 4 of 4 | 4 of 4 | 4 of 4 ¹ | – | 4 of 4 | 16 of 16 (100.0%) |",
+            "| toy | – | – | 4 of 4 ¹ | 4 of 4 | 0 of 4 | – | 4 of 4 ¹ | 4 of 4 (100.0%) |",
+            "| proud | – | – | 4 of 4 | 4 of 4 | 4 of 4 ¹ | – | 4 of 4 | 12 of 12 (100.0%) |",
+            "Broken files are not in this table: 4.",
             "| post-0 | bent | broken | an edge is odd |",
-            "**1 parts have no settled answer, so nobody can say what a file should hold:** `nobody-knows`.",
+            # The toy, its older version and the other one.
+            "| A job could start from the files of | Parts |\n| --- | ---: |\n| 2 kernels | 4 |\n",
+            "Parts without a settled answer. Nobody can say what a file of theirs should hold (1): `nobody-knows`.",
         ):
             self.assertIn(line, done.stdout)
         # The judge marks the same jobs.
