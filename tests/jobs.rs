@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lupabench::case::Config;
 use lupabench::corpus::CaseFile;
 use lupabench::judge::{Grade, Tolerances, Verdict};
-use lupabench::ledger::{Ended, Ledger, Row, RunInfo};
+use lupabench::ledger::{Answer, Ended, Ledger, MustRefuse, Row, RunInfo};
 use lupabench::protocol::{Adapter, Failure, PROTOCOL, Request, Response};
 use lupabench::suite::{Suite, digest, evaluate};
 use serde_json::{Value, json};
@@ -85,6 +85,10 @@ fn run_as(id: &str, job: &Value, habit: &str) -> Row {
 }
 
 fn run_for(id: &str, job: &Value, habit: &str, timeout: Duration) -> Row {
+    run_in(Suite::Job, id, job, habit, timeout)
+}
+
+fn run_in(suite: Suite, id: &str, job: &Value, habit: &str, timeout: Duration) -> Row {
     let path = folder(&format!("{id}.json"));
     std::fs::write(&path, job.to_string()).unwrap();
     let toy = |habit: &str| {
@@ -93,13 +97,14 @@ fn run_for(id: &str, job: &Value, habit: &str, timeout: Duration) -> Row {
     };
     let config = Config {
         adapter: toy(habit),
-        reference_adapter: Some(toy("")),
+        // Only what is saved in a job has to be read by another kernel.
+        reference_adapter: (suite == Suite::Job).then(|| toy("")),
         abc: None,
         tolerances: Tolerances::default(),
         timeout,
     };
     let id = id.to_owned();
-    evaluate(&CaseFile { id, path }, Suite::Job, &config).row
+    evaluate(&CaseFile { id, path }, suite, &config).row
 }
 
 fn run(id: &str, habit: &str) -> Row {
@@ -397,6 +402,168 @@ fn a_job_without_a_meaning_is_not_run() {
         let row = run_as("odd", &odd, "");
         assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{what}: {row:?}");
         assert!(row.steps.is_empty(), "{what}");
+    }
+}
+
+/// A block, and its top face moved right through it. The twin moves it a little.
+fn refusal(id: &str) -> Value {
+    let history = |by: f64| {
+        let first = block(id)["features"][0].clone();
+        json!({"format": "lupabench.history/3", "id": id, "features": [first, up("move", by)[0]]})
+    };
+    json!({
+        "format": "lupabench.refusal/2",
+        "request": "N4",
+        "start": {"features": 1, "expected": answer(10.0)},
+        "history": history(-40.0),
+        "possible": {"format": "lupabench.case/1", "history": history(-2.0), "expected": answer(8.0)},
+    })
+}
+
+fn run_refusal(id: &str, case: &Value, habit: &str) -> Row {
+    run_in(Suite::Refusal, id, case, habit, Duration::from_secs(20))
+}
+
+#[test]
+fn a_refusal_counts_when_the_part_is_unharmed_and_goes_on() {
+    use Verdict::{Crash, Match, MatchLoose, Mismatch, Refused, UnsupportedFeature};
+    const UNSEEN: &str = "step 1 refuse, part not shown after a refused edit, ";
+    let ends = |k: usize| ["start", "refuse", "edit"][..k].to_vec();
+    for (habit, verdict, answer, count, cause) in [
+        ("", Match, Answer::RefusedByKernel, 3, ""),
+        (
+            "guarded",
+            MatchLoose,
+            Answer::RefusedByAdapter,
+            3,
+            "step 1 refuse, refused by the adapter",
+        ),
+        (
+            "silent",
+            MatchLoose,
+            Answer::Refused,
+            3,
+            "step 1 refuse, refused, and not said by whom",
+        ),
+        // It refuses the twin as well, so its refusal says nothing.
+        ("no", Refused, Answer::RefusedByKernel, 3, "step 2 edit, "),
+        (
+            "careless",
+            Mismatch,
+            Answer::Changed,
+            2,
+            "step 1 refuse, part changed by a refused edit",
+        ),
+        // Whether the part has changed is not known.
+        ("blind", Refused, Answer::NotShown, 2, UNSEEN),
+        ("mute", UnsupportedFeature, Answer::NotShown, 2, UNSEEN),
+        ("dazed", Crash, Answer::NotShown, 2, UNSEEN),
+        ("faint", Crash, Answer::NotShown, 2, UNSEEN),
+        (
+            "yes",
+            Mismatch,
+            Answer::Valid,
+            2,
+            "step 1 refuse, impossible edit, called valid",
+        ),
+        (
+            "lost",
+            Mismatch,
+            Answer::Invalid,
+            2,
+            "step 1 refuse, impossible edit, called done, and then no part",
+        ),
+        (
+            "crash",
+            Crash,
+            Answer::Nothing,
+            2,
+            "step 1 refuse, adapter crashed",
+        ),
+        (
+            "none",
+            UnsupportedFeature,
+            Answer::Nothing,
+            0,
+            "kernel: jobs",
+        ),
+    ] {
+        let id = &format!("live-{habit}");
+        let row = run_refusal(id, &refusal(id), habit);
+        assert_eq!(row.verdict, verdict, "{habit}: {row:?}");
+        let request = "N4".to_owned();
+        assert_eq!(row.must_refuse, Some(MustRefuse { request, answer }));
+        assert!(
+            row.cause.as_deref().unwrap_or("").starts_with(cause),
+            "{row:?}"
+        );
+        let kinds: Vec<_> = steps(&row).iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, ends(count), "{habit}");
+        assert_eq!(row.features, 2, "{habit}");
+        let told = row.steps.iter().filter_map(|step| step.answer).count();
+        assert_eq!(told, usize::from(count > 1), "{habit}");
+    }
+}
+
+#[test]
+fn a_report_tells_a_live_refusal_from_one_without_a_part() {
+    let rows = ["", "careless", "no", "lost", "blind"].map(|habit| {
+        let id = format!("told-{habit}");
+        run_refusal(&id, &refusal(&id), habit)
+    });
+    let mut wrong = refusal("told-start");
+    // The part is right, and the case says something else about it.
+    wrong["start"]["expected"] = answer(10.5);
+    wrong["start"]["expected"]["bbox"] = answer(10.0)["bbox"].clone();
+    let unasked = run_refusal("told-start", &wrong, "");
+    let request = "N4".to_owned();
+    let answer = Answer::NotAsked;
+    assert_eq!(unasked.must_refuse, Some(MustRefuse { request, answer }));
+    assert_eq!(unasked.steps.len(), 1);
+    let rows = rows.into_iter().chain([unasked]).collect();
+    let report = Ledger::new(RunInfo::default(), rows).markdown();
+    for line in [
+        "**Impossible requests refused: 16.7%**",
+        "built and the part that was there before is unchanged.",
+        "| Twin not built either | Refused, and the part changed | Refused, and the part not shown again | Part called valid |",
+        "| N4 | 1 | 0 | 0 | 1 | 1 | 1 | 0 | 1 | 0 | 1 |",
+    ] {
+        assert!(report.contains(line), "{line}: {report}");
+    }
+}
+
+#[test]
+fn a_live_refusal_without_a_meaning_is_not_run() {
+    for what in [
+        "another start",
+        "everything is the start",
+        "nothing is the start",
+        "no start",
+        "start of the older format",
+        "start with another answer",
+        "another request",
+        "same request",
+        "impossible twin",
+    ] {
+        let mut odd = refusal("odd-live");
+        match what {
+            // The change is in the part that is there already.
+            "another start" => {
+                odd["possible"]["history"]["features"][1] = odd["history"]["features"][1].clone();
+                odd["possible"]["history"]["features"][0]["to"] = json!(11);
+            }
+            "everything is the start" => odd["start"]["features"] = json!(2),
+            "nothing is the start" => odd["start"]["features"] = json!(0),
+            "no start" => drop(odd.as_object_mut().unwrap().remove("start")),
+            "start of the older format" => odd["format"] = json!("lupabench.refusal/1"),
+            "start with another answer" => odd["start"]["expected"] = answer(11.0),
+            "another request" => odd["request"] = json!("N12"),
+            "same request" => odd["history"] = odd["possible"]["history"].clone(),
+            _ => odd["possible"]["history"]["features"][1]["faces"] = json!([]),
+        }
+        let row = run_refusal("odd-live", &odd, "");
+        assert_eq!(row.verdict, Verdict::ReferenceInvalid, "{what}: {row:?}");
+        assert!(row.steps.is_empty() && row.must_refuse.is_none(), "{what}");
     }
 }
 

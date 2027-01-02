@@ -23,6 +23,7 @@ POOLS = dict(
     boundary=("precision.py",),
     features=("features.py",),
     refusals=("refusals.py",),
+    live=("live.py",),
     richer=("richer.py",),
 )
 

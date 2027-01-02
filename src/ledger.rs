@@ -74,12 +74,52 @@ pub enum Answer {
     RefusedByAdapter,
     /// It was refused, and the adapter does not say by whom.
     Refused,
+    /// It was refused, and the part that was there is another one now.
+    Changed,
+    /// It was refused, and the part that was there is not shown any more. Nobody can see whether
+    /// it has changed.
+    NotShown,
     /// A part came back that the kernel calls valid.
     Valid,
-    /// A part came back that the kernel itself calls invalid.
+    /// A part came back that the kernel itself calls invalid. Or the kernel calls an edit of a live
+    /// part done, and then refuses to show the part.
     Invalid,
     /// A crash, a timeout, or a step that the adapter does not attempt.
     Nothing,
+    /// It was never asked, because the part that it is about was not right.
+    NotAsked,
+}
+
+impl Answer {
+    /// The columns of the report, and whether only a part that was there before can fill them.
+    const COLUMNS: [(&'static str, bool); 10] = [
+        ("Refused by the kernel", false),
+        ("By the adapter", false),
+        ("Not said by whom", false),
+        ("Twin not built either", false),
+        ("Refused, and the part changed", true),
+        ("Refused, and the part not shown again", true),
+        ("Part called valid", false),
+        ("Part called invalid", false),
+        ("No answer", false),
+        ("Not asked, as the part was not right", true),
+    ];
+
+    /// Its column. A refusal says nothing when the possible twin is not built either.
+    const fn column(self, built: bool) -> usize {
+        match self {
+            Self::Changed => 4,
+            Self::NotShown => 5,
+            Self::Valid => 6,
+            Self::Invalid => 7,
+            Self::Nothing => 8,
+            Self::NotAsked => 9,
+            _ if !built => 3,
+            Self::RefusedByKernel => 0,
+            Self::RefusedByAdapter => 1,
+            Self::Refused => 2,
+        }
+    }
 }
 
 /// A request that must be refused.
@@ -120,6 +160,9 @@ pub struct StepRow {
     /// How good the part is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<Grade>,
+    /// For something impossible: how it was answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Answer>,
     /// For a cancelled step: how it ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<Ended>,
@@ -361,32 +404,37 @@ impl Ledger {
                 "\nIn {by_adapter} of the refused cases the adapter refused, and the kernel was not asked."
             );
         }
-        // By the kernel, by the adapter, not said, without the twin, valid, invalid, nothing.
-        let mut counts: BTreeMap<&str, [usize; 7]> = BTreeMap::new();
+        let mut counts: BTreeMap<&str, [usize; Answer::COLUMNS.len()]> = BTreeMap::new();
         for row in &self.rows {
-            let Some(asked) = &row.must_refuse else {
-                continue;
-            };
-            let column = match asked.answer {
-                Answer::Valid => 4,
-                Answer::Invalid => 5,
-                Answer::Nothing => 6,
-                _ if !row.verdict.reproduced() => 3,
-                Answer::RefusedByKernel => 0,
-                Answer::RefusedByAdapter => 1,
-                Answer::Refused => 2,
-            };
-            counts.entry(&asked.request).or_default()[column] += 1;
+            if let Some(asked) = &row.must_refuse {
+                let column = asked.answer.column(row.verdict.reproduced());
+                counts.entry(&asked.request).or_default()[column] += 1;
+            }
         }
         if counts.is_empty() {
             return s;
         }
-        s.push_str(
-            "\n## Requests that must be refused\n\nNo part can answer these. A refusal counts when the possible twin of the request is built. It is a strict match only when the adapter says that the kernel refused.\n\n| Request | Refused by the kernel | By the adapter | Not said by whom | Twin not built either | Part called valid | Part called invalid | No answer |\n|---|---:|---:|---:|---:|---:|---:|---:|\n",
+        // Without a part that was there before, nothing shows whether it has changed.
+        let live = self.rows.iter().any(|r| !r.steps.is_empty());
+        let columns = || {
+            let all = Answer::COLUMNS.iter().enumerate();
+            all.filter(|(_, (_, only_live))| live || !only_live)
+        };
+        let unharmed = if live {
+            " and the part that was there before is unchanged"
+        } else {
+            ""
+        };
+        let names: Vec<&str> = columns().map(|(_, (name, _))| *name).collect();
+        let _ = writeln!(
+            s,
+            "\n## Requests that must be refused\n\nNo part can answer these. A refusal counts when the possible twin of the request is built{unharmed}. It is a strict match only when the adapter says that the kernel refused.\n\n| Request | {} |\n|---|{}",
+            names.join(" | "),
+            "---:|".repeat(names.len())
         );
         for (request, n) in counts {
-            let cells = n.map(|n| n.to_string()).join(" | ");
-            let _ = writeln!(s, "| {request} | {cells} |");
+            let cells: Vec<String> = columns().map(|(i, _)| n[i].to_string()).collect();
+            let _ = writeln!(s, "| {request} | {} |", cells.join(" | "));
         }
         s
     }

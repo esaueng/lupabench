@@ -85,7 +85,7 @@ does not stop the others, and one wrong entry does not stop the other kernels.
 
 | Pool | Cases | Group | Needs |
 |---|---|---|---|
-| `precision`, `boundary`, `features`, `refusals`, [`richer`](campaigns.md#version-3-cases), [`larger`](larger-parts.md) | All | `generated` | Nothing |
+| `precision`, `boundary`, `features`, [`refusals`, `live`](must-refuse.md), [`richer`](campaigns.md#version-3-cases), [`larger`](larger-parts.md) | All | `generated` | Nothing |
 | `synthetic` | 1,000, or all with `FULL=true` | `generated` | The independent reader |
 | `deepcad` | 1,000, or `COUNT` | | 5 GB of disk, and a download the first time |
 | `arcade`, `zero` | 1,000 each | `imports` | The independent reader, PyArrow, and a download the first time |

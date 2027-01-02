@@ -10,7 +10,10 @@
 //! only another toy can read it. `LUPABENCH_TOY_JOB` names its bad habits: `none`
 //! knows no jobs, `unsaved` writes no files, `deaf` cannot be cancelled, `stubborn`
 //! says it can and goes on, `careless` spoils its part when it does not do an edit,
-//! `yes` does what is impossible, `chatty` answers twice, `crash` ends in an edit,
+//! `yes` does what is impossible, `lost` says that it did and has no part then, `no` refuses every edit,
+//! `guarded` lets its adapter refuse, `silent` does not say who did, `chatty` answers twice,
+//! `crash` ends in an edit,
+//! `blind`, `mute`, `dazed` and `faint` no longer show their part once they have refused an edit,
 //! `restless` spoils its part when it saves it, `uneasy` does so by less than a millionth,
 //! `worn` writes a file that is a bit off.
 
@@ -121,6 +124,22 @@ fn habit(name: &str) -> bool {
     std::env::var("LUPABENCH_TOY_JOB").is_ok_and(|habits| habits.split(',').any(|h| h == name))
 }
 
+/// What it says instead of showing its part, if it has one of these habits.
+fn hidden() -> Option<Response> {
+    let reason = "it cannot find its part".to_owned();
+    if habit("blind") {
+        return Some(refused("measure", reason, Refuser::Kernel));
+    }
+    if habit("mute") {
+        return Some(unsupported("measure"));
+    }
+    if habit("faint") {
+        eprintln!("toy adapter: crashing on purpose");
+        std::process::exit(101);
+    }
+    habit("dazed").then_some(Response::Error { reason })
+}
+
 /// Make a prism longer by this share.
 fn stretch(part: &mut History, share: f64) {
     if let [Feature::Extrude { from, to, .. }] = part.features.as_mut_slice() {
@@ -150,6 +169,8 @@ fn read(files: &[impl AsRef<Path>]) -> Result<History, Box<Response>> {
 #[derive(Default)]
 struct Job {
     part: Option<History>,
+    /// Whether it has refused an edit.
+    refused: bool,
 }
 
 impl Job {
@@ -171,6 +192,18 @@ impl Job {
         if habit("crash") {
             eprintln!("toy adapter: crashing on purpose");
             std::process::exit(101);
+        }
+        let refuse = |reason: &str| Response::Refused {
+            stage: "move_faces".to_owned(),
+            reason: reason.to_owned(),
+            by: match () {
+                () if habit("silent") => None,
+                () if habit("guarded") => Some(Refuser::Adapter),
+                () => Some(Refuser::Kernel),
+            },
+        };
+        if habit("no") {
+            return refuse("it does nothing");
         }
         let up = profiles[0].frame.z;
         let mut end = *to;
@@ -206,8 +239,11 @@ impl Job {
                 if habit("careless") {
                     *to = 0.99f64.mul_add(*to, 0.01 * *from);
                 }
-                let reason = "nothing would be left".to_owned();
-                return refused("move_faces", reason, Refuser::Kernel);
+                if habit("lost") {
+                    self.part = None;
+                    return Response::Done { ms: None };
+                }
+                return refuse("nothing would be left");
             }
         }
         *to = end;
@@ -267,9 +303,19 @@ impl Job {
                     Err(refusal) => *refusal,
                 }
             }
-            Request::Edit { history } => self.edit(&history.features, given_up),
+            Request::Edit { history } => {
+                let response = self.edit(&history.features, given_up);
+                self.refused |= matches!(response, Response::Refused { .. });
+                response
+            }
+            Request::Measure { .. }
+                if self.refused
+                    && let Some(response) = hidden() =>
+            {
+                response
+            }
             Request::Measure { options } => self.part.as_ref().map_or_else(
-                || unsupported("a job without a part"),
+                || refused("measure", "there is no part".to_owned(), Refuser::Kernel),
                 |part| measured(part, options),
             ),
             Request::Export { file } => {

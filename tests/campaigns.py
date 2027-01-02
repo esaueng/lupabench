@@ -157,7 +157,7 @@ class Imports(unittest.TestCase):
 class Qualify(unittest.TestCase):
     """tools/qualify.sh with stand-ins for every program it starts."""
 
-    POOLS = ("precision", "boundary", "features", "refusals", "richer", "arcade", "zero", "synthetic", "larger")
+    POOLS = ("precision", "boundary", "features", "refusals", "live", "richer", "arcade", "zero", "synthetic", "larger")
     # A kernel with every pool, and every way to hold one.
     LIST = """[mykernel]
 source = "https://example.com/mykernel"
@@ -170,6 +170,7 @@ precision = "strict"
 boundary = "strict"
 features = "baselines/mykernel-features-dev.json"
 refusals = "baselines/mykernel-refusals-dev.json"
+live = "baselines/mykernel-live-dev.json"
 richer = "baselines/mykernel-richer-dev.json"
 larger = "baselines/mykernel-larger-dev.json"
 deepcad = "baselines/mykernel-deepcad-dev-seed1.json"
@@ -205,7 +206,7 @@ synthetic = "strict"
             {f"{n}/manifest.json": f"{n}\n".encode() for n in self.POOLS},
         )
         # The baselines of the kernel hold these pools, and DeepCAD, which has no manifest.
-        for name in ("features", "refusals", "richer", "larger"):
+        for name in ("features", "refusals", "live", "richer", "larger"):
             run = dict(split="dev", seed=1, count=None, experiment=dict(manifest=self.digest(name)))
             path = self.root / f"baselines/mykernel-{name}-dev.json"
             path.write_text(json.dumps(dict(run=run, cases={"case": "match"})))
@@ -320,7 +321,7 @@ synthetic = "strict"
         self.assertIn("::error::failed: features\n", done.stdout)
 
     def test_the_quick_check(self):
-        pools = ("precision", "boundary", "features", "refusals", "richer")
+        pools = ("precision", "boundary", "features", "refusals", "live", "richer")
         pin(
             self.root / "baselines" / "quick-v1.sha256",
             {f"quick/{n}/manifest.json": f"{n}\n".encode() for n in pools},
@@ -348,8 +349,8 @@ synthetic = "strict"
             ("quick.py select --suite cache/boundary", "boundary"),
             ("campaign.py --suite cache/quick/features", "features"),
             ("report.py --suite cache/quick/precision", "precision"),
-            ("quick.py expect", "features refusals richer"),
-            ("gate", "features refusals richer"),
+            ("quick.py expect", "features refusals live richer"),
+            ("gate", "features refusals live richer"),
         ):
             with self.subTest(fail=fail):
                 shutil.rmtree(self.root / "cache")
@@ -376,9 +377,9 @@ synthetic = "strict"
     def test_scopes(self):
         done, ran, calls, summary = self.qualify()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(ran, ["precision", "boundary", "features", "refusals", "richer", "synthetic", "larger"])
+        self.assertEqual(ran, ["precision", "boundary", "features", "refusals", "live", "richer", "synthetic", "larger"])
         gates = [c.split("--baseline ")[1] for c in calls if " gate " in c]
-        self.assertEqual(gates, [f"baselines/mykernel-{n}-dev.json" for n in ("features", "refusals", "richer", "larger")])
+        self.assertEqual(gates, [f"baselines/mykernel-{n}-dev.json" for n in ("features", "refusals", "live", "richer", "larger")])
         self.assertIn(f"counts of results/mykernel/{self.out.name}/synthetic/report", summary)
         # Only the larger parts are timed one by one, and only after their verdicts.
         grown = [i for i, c in enumerate(calls) if "growth.py" in c]
@@ -400,11 +401,11 @@ synthetic = "strict"
             ("cache arcade", "arcade", ["arcade"]),
             ("campaign.py --suite cache/zero", "zero", []),
             ("report.py --suite cache/precision", "precision", []),
-            ("gate", "features refusals richer larger", []),
-            ("baseline", "features refusals richer larger", []),
+            ("gate", "features refusals live richer larger", []),
+            ("baseline", "features refusals live richer larger", []),
             ("growth.py", "larger", []),
             ("report.py --suite cache/larger", "larger", []),
-            ("changes.py", "precision boundary features refusals richer synthetic larger", []),
+            ("changes.py", "precision boundary features refusals live richer synthetic larger", []),
         ):
             with self.subTest(fail=fail):
                 for name in ("cache", "results"):
@@ -419,7 +420,7 @@ synthetic = "strict"
         done, ran, _, summary = self.qualify(CHANGED="other")
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(ran, [])
-        self.assertEqual(summary.count("could not be prepared"), 7)
+        self.assertEqual(summary.count("could not be prepared"), 8)
 
     def test_a_second_run_uses_its_pools_again_unless_they_changed(self):
         self.qualify("generated", "imports")

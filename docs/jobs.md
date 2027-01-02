@@ -67,7 +67,7 @@ afterwards.
 
 Each job has three edits out of 22, one impossible request, one slow step (1,600 small holes), a STEP file to go on from and one at the end. The edits
 move faces, holes and bosses, delete them, give holes, rounds and chamfers another size, and add new ones. The impossible requests are of the kinds N1 to N5 and N7 of
-the [test parts](test-parts.md#n-must-be-refused). N4, a face moved right through the part, is new with these jobs. As in the other pools each job comes in four sizes, turns and places, one of them far from the origin.
+the [test parts](test-parts.md#n-must-be-refused). As in the other pools each job comes in four sizes, turns and places, one of them far from the origin.
 
 The answers were checked in three ways: every test point and every face that an edit names against a second description of the part, every part against the same part built at once by
 two kernels, and the jobs themselves in both.

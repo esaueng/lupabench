@@ -32,6 +32,7 @@ jobs:
           python3 -B tests/right_work.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/repeat.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/refusals.py target/debug/lupabench target/debug/lupabench-toy-adapter
+          python3 -B tests/live.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/jobs.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/kernels.py target/debug/lupabench target/debug/lupabench-toy-adapter
           python3 -B tests/changes.py target/debug/lupabench target/debug/lupabench-toy-adapter
@@ -66,8 +67,8 @@ jobs:
         run: |
           source tools/pools.sh
           mkdir -p cache
-          for suite in precision boundary features refusals richer larger synthetic; do prepare; done
-          python3 -B tools/recipe.py --cases cache/{precision,boundary,features,refusals,richer,larger}
+          for suite in precision boundary features refusals live richer larger synthetic; do prepare; done
+          python3 -B tools/recipe.py --cases cache/{precision,boundary,features,refusals,live,richer,larger}
           python3 -B tools/recipe.py --cases cache/synthetic --every 10
 
   # What runs a kernel in Node and in a browser, with the toy kernel. The runner has all of them.
@@ -136,14 +137,15 @@ jobs:
           python3 -B tests/mistakes.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
           python3 -B tests/right_work.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
           python3 -B tests/refusals.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
+          python3 -B tests/live.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
           python3 -B tests/larger.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
           python3 -B tests/jobs.py target/release/lupabench target/release/lupabench-toy-adapter target/occt-probes
           python3 -B tests/adapters.py target/release/lupabench target/occt-probes target/occt-kernel
           python3 -B tests/design.py target/occt-probes target/occt-kernel
       - name: The later pools and the impossible requests are reproducible
         run: |
-          for pool in features refusals richer; do python3 -B tools/$pool.py --output target/pools/$pool; done
-          (cd target/pools && sha256sum --check ../../baselines/generated-v2.sha256 ../../baselines/generated-v3.sha256)
+          for pool in features refusals live richer; do python3 -B tools/$pool.py --output target/pools/$pool; done
+          (cd target/pools && sha256sum --check ../../baselines/generated-v{2,3,4}.sha256)
 
   # Does the judge catch wrong work (mistakes, job_mistakes) and accept right work (right_work)?
   judge:

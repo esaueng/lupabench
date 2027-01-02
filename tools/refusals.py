@@ -245,10 +245,9 @@ KINDS = {
 }
 
 
-def case(key, group, family, variant):
-    request, bases, change = KINDS[family]
+def pair(key, group, family, variant, base, pick):
+    """Both histories, the answer of the possible one, and which feature is another one."""
     raw, s, axes, at = setting(group, variant)
-    base = bases[raw[10] % len(bases)]
     if base in ("block", "disc", "window", "drilled"):
         build = plain
     else:
@@ -260,7 +259,15 @@ def case(key, group, family, variant):
     # The feature to change is the blend where there is one, and else the last.
     blends = [i for i, f in enumerate(twin) if "edges" in f]
     index = blends[0] if blends else len(twin) - 1
-    change(history["features"][index], twin, at, s, raw[11:13])
+    KINDS[family][2](history["features"][index], twin, at, s, pick)
+    return history, possible, index
+
+
+def case(key, group, family, variant):
+    request, bases, _ = KINDS[family]
+    raw, s, *_ = setting(group, variant)
+    base = bases[raw[10] % len(bases)]
+    history, possible, _ = pair(key, group, family, variant, base, raw[11:13])
     return dict(
         format="lupabench.refusal/1",
         request=request,

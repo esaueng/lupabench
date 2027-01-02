@@ -63,6 +63,7 @@ prepare() {
     boundary) python3 -B tools/precision.py --output cache/boundary ;;
     features) python3 -B tools/features.py --output cache/features ;;
     refusals) python3 -B tools/refusals.py --output cache/refusals ;;
+    live) python3 -B tools/live.py --output cache/live ;;
     richer) python3 -B tools/richer.py --output cache/richer ;;
     larger) python3 -B tools/larger.py --output cache/larger ;;
     abc | abc-files)

@@ -22,8 +22,9 @@ Without `--against` it holds a kernel to [baselines](kernels.md#how-a-pool-is-he
 | `boundary` | 283 | 2,520 |
 | `features` | 472 | 2,288 |
 | `refusals` | 578 | 1,520 |
+| `live` | 918 | 2,564 |
 | `richer` | 1,865 | 5,488 |
-| Together | 3,378 | 13,595 |
+| Together | 4,296 | 16,159 |
 
 One rule picks the cases, and it knows no kernel: **within each family, every value of every parameter is in at least six cases**, or
 in all that there are if the pool has fewer. So every kind of part is there in every place, size, base part and kind of request that
@@ -42,7 +43,7 @@ the times. A test holds that for the toy kernel on every change.
 
 ## What it misses
 
-It has a quarter of the cases (a third of `richer`), so a fault that shows in very few of them can be missing. On whole runs of many
+It has a quarter of the cases (a third of `live` and `richer`), so a fault that shows in very few of them can be missing. On whole runs of many
 builds it had a case from nearly every group of failures with one family, verdict and cause, and from nearly every group of cases that
 changed between two builds. The number six comes from that measurement: with four, more groups were missing, and with eight none was gained.
 
@@ -50,5 +51,5 @@ So run the whole pools as well, for example every night.
 
 ## How long it takes
 
-Its first four pools take a kernel between half a minute and four minutes, depending on the kernel and the machine. `richer` came later and adds almost as many cases again.
+Its first four pools take a kernel between half a minute and four minutes, depending on the kernel and the machine. `live` and `richer` came later and add almost twice as many cases.
 Building the kernel comes on top.

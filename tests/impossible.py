@@ -1,8 +1,9 @@
 """Proves from the numbers of a history alone that nobody can build it.
 
-It shares no code with `tools/refusals.py`. It knows blocks, blocks with a step, and
-discs, and says None about everything else and about every close call. So a request that
-can be built after all is never called impossible."""
+It shares no code with `tools/refusals.py` and `tools/live.py`. It knows blocks, blocks with
+a step, and discs, and such a part with a hole through it, with rounds on its upright edges
+or with a chamfer around its upper edge. It says None about everything else and about every
+close call. So a request that can be built after all is never called impossible."""
 
 import itertools
 import math
@@ -358,6 +359,257 @@ def nothing_left(feature, before):
     return shared <= ROUNDED or apart >= -ROUNDED
 
 
+# Faces, and what can be asked for with them.
+
+
+def beyond(x, low, high):
+    """How far a number is outside a span."""
+    return max(low - x, x - high, 0)
+
+
+class Face(NamedTuple):
+    """`way` is the direction that a flat face looks to, and `away` says how far a point of the
+    solid's own axes is from the face. A blend may have taken a part of a flat face away."""
+
+    kind: str
+    way: list
+    away: object
+
+
+def flat_faces(body):
+    """The ends and the walls of a solid, and the side of a disc."""
+    z, found = body.frame["z"], []
+    for level, way in ((body.low, [-c for c in z]), (body.high, z)):
+
+        def end(u, v, h, level=level):
+            if inside(body, u, v, 0):
+                return abs(h - level)
+            if not body.corners:
+                return math.hypot(h - level, math.dist((u, v), body.centre) - body.radius)
+            sides = [Edge([*a, 0], [*b, 0], [], 0, 0) for a, b in body.walls()]
+            return math.hypot(h - level, min(side.away([u, v, 0]) for side in sides))
+
+        found.append(Face("flat", way, end))
+    for a, b in body.walls() if body.corners else ():
+        x, y = (c / math.dist(a, b) for c in minus(b, a))
+
+        def wall(u, v, h, a=a, x=x, y=y, length=math.dist(a, b)):
+            along, off = (u - a[0]) * x + (v - a[1]) * y, (u - a[0]) * y - (v - a[1]) * x
+            return math.hypot(off, beyond(along, 0, length), beyond(h, body.low, body.high))
+
+        way = [y * p - x * q for p, q in zip(body.frame["x"], body.frame["y"])]
+        found.append(Face("flat", way, wall))
+    if not body.corners:
+        found.append(Face("side", None, around(body, body.centre, body.radius)))
+    return found
+
+
+def around(body, centre, radius):
+    """How far a point is from a cylinder that goes all the way through."""
+
+    def away(u, v, h):
+        return math.hypot(math.dist((u, v), centre) - radius, beyond(h, body.low, body.high))
+
+    return away
+
+
+def pierced(body, tool):
+    """The faces with a round hole that goes all the way through and stays well inside."""
+    if tool.corners or math.dist(body.frame["z"], tool.frame["z"]) > 1e-12 or not body.box:
+        return None
+    u, v, low = body.local(tool.world(*tool.centre, tool.low))
+    low_enough, high_enough = low < body.low - SMALL, low + tool.height > body.high + SMALL
+    if not low_enough or not high_enough or not inside(body, u, v, -1.01 * tool.radius):
+        return None
+    bottom, top, *rest = flat_faces(body)
+
+    def with_mouth(face):
+        def away(x, y, h):
+            return math.hypot(face.away(x, y, h), max(0, tool.radius - math.dist((x, y), (u, v))))
+
+        return face._replace(away=away)
+
+    bore = Face("hole", None, around(body, (u, v), tool.radius))
+    return [with_mouth(bottom), with_mouth(top), *rest, bore]
+
+
+def blended(body, feature):
+    """The faces with the blend, and what the blend is: its size, and the room for it."""
+    chosen, found = [], edges(body)
+    for selector in feature["edges"]:
+        some = named(selector, found, [body])
+        if not some or len(some) > 1:
+            return None
+        chosen += some
+    faces = flat_faces(body)
+    if feature["type"] == "fillet" and body.box:
+        r, z = feature["radius"], body.frame["z"]
+        upright = [e for e in found if e.b and math.hypot(*cross(minus(e.b, e.a), z)) < SAME]
+        if len(chosen) != 4 or {id(e) for e in chosen} != {id(e) for e in upright}:
+            return None
+        pairs = [math.dist(a, b) for a, b in body.walls()]
+        if 2 * r > 0.999 * min(pairs):
+            return None
+        for i, a in enumerate(body.corners):
+            # Along the two walls that meet here. A block need not be parallel to the axes of its sketch.
+            one, two = ([c / math.dist(a, b) for c in minus(b, a)] for b in (body.corners[i - 1], body.corners[(i + 1) % 4]))
+            centre = [c + r * (p + q) for c, p, q in zip(a, one, two)]
+
+            def away(u, v, h, centre=centre, one=one, two=two):
+                x, y = (-dot(minus((u, v), centre), way) for way in (one, two))
+                # Only the quarter that looks at the corner. Its ends are where the walls begin.
+                out = abs(math.hypot(x, y) - r) if min(x, y) >= 0 else min(math.dist((x, y), e) for e in ((r, 0), (0, r)))
+                return math.hypot(out, beyond(h, body.low, body.high))
+
+            faces.append(Face("round", None, away))
+        # Two rounds of one wall share its length.
+        return faces, "radius", min(pairs) / 2
+    if feature["type"] == "chamfer" and not body.corners:
+        c, z = feature["distance"], body.frame["z"]
+        if len(chosen) != 1 or math.dist(chosen[0].a, body.world(*body.centre, body.high)) > SAME:
+            return None
+        if c > 0.999 * min(body.radius, body.height):
+            return None
+        rim = Edge([body.radius, body.high - c, 0], [body.radius - c, body.high, 0], [], 0, 0)
+        cone = Face("cone", None, lambda u, v, h: rim.away([math.dist((u, v), body.centre), h, 0]))
+        return [*faces, cone], "distance", min(body.radius, body.height)
+    return None
+
+
+def part(before):
+    """The solid that holds a whole part, the faces of the part, and its blend, if any."""
+    body = solid(before[0])
+    if not body or before[0]["operation"] != "new":
+        return None
+    if len(before) == 1:
+        return body, flat_faces(body), None
+    if len(before) != 2:
+        return None
+    if before[1].get("operation") == "cut" and (tool := solid(before[1])):
+        faces = pierced(body, tool)
+        return faces and (body, faces, None)
+    if "edges" in before[1] and (found := blended(body, before[1])):
+        faces, *blend = found
+        return body, faces, blend
+    return None
+
+
+def chosen_faces(selectors, body, faces):
+    """The faces that are named, or why that cannot be, or None if it is not clear."""
+    size, found = extent([body.world(*p, h) for p in body.corners or [body.centre] for h in (body.low, body.high)]), []
+    for selector in selectors:
+        if selector["type"] != "through":
+            return None
+        away = [face.away(*body.local(selector["point"])) for face in faces]
+        if any(SAME < x < 1e-3 * size for x in away):
+            return None
+        some = [face for x, face in zip(away, faces) if x <= SAME]
+        if not some:
+            return "the selector names no face"
+        if len(some) > 1:
+            return "the selector names more than one face"
+        found += some
+    return found
+
+
+def spans(body):
+    """The directions that flat faces look to, and how far the part reaches along each."""
+    found = [(body.frame["z"], body.height)]
+    if body.box:
+        # In a block the way along one wall is the way that the next one looks to.
+        for a, b in body.walls()[:2]:
+            x, y = (c / math.dist(a, b) for c in minus(b, a))
+            found.append(([x * p + y * q for p, q in zip(body.frame["x"], body.frame["y"])], math.dist(a, b)))
+    return found
+
+
+def along(one, other):
+    """1 or -1 for the same or the opposite direction, and else 0."""
+    d = dot(one, other)
+    return math.copysign(1, d) if abs(abs(d) - 1) < 1e-12 else 0
+
+
+def shell_fault(feature, body, faces, chosen):
+    if feature["thickness"] <= 0:
+        return "N2", "a shell without thickness"
+    if len({id(f) for f in chosen}) == len(faces):
+        return "N3", "every face is open"
+    if len(faces) != (len(body.corners) or 1) + 2 or not (body.box or not body.corners):
+        return None
+    thick = feature["thickness"]
+    for way, size in spans(body):
+        closed = 2 - sum(1 for f in chosen if f.way and along(f.way, way))
+        if closed * thick > 1.005 * size:
+            return "N3", "two walls are thicker than the part"
+    if not body.corners and not any(f.kind == "side" for f in chosen) and thick > 1.005 * body.radius:
+        return "N3", "the wall is thicker than the radius"
+    return None
+
+
+def draft_fault(feature, body, faces, chosen):
+    """Nothing is left of an end when the walls meet before it."""
+    normal, z = feature["plane"]["normal"], body.frame["z"]
+    if any(f.way and along(f.way, normal) for f in chosen):
+        return "N5", "a face is parallel to the plane of the draft"
+    sense = along(normal, z)
+    if not sense or len(faces) != (len(body.corners) or 1) + 2:
+        return None
+    level = body.local(feature["plane"]["origin"])[2]
+    for end in (body.low, body.high):
+        less = math.tan(feature["angle"]) * sense * (end - level)
+        if not body.corners:
+            if chosen and less > 1.005 * body.radius:
+                return "N3", "the side meets itself before the end"
+            continue
+        for way, size in spans(body)[1:] if body.box else ():
+            leaning = len({id(f) for f in chosen if f.way and along(f.way, way)})
+            if leaning * less > 1.005 * size:
+                return "N3", "two walls meet before the end"
+    return None
+
+
+def face_fault(feature, before):
+    """What is wrong with a shell, a draft or an edit by faces."""
+    kind = feature["type"]
+    selectors = feature["open" if kind == "shell" else "faces"]
+    size = feature.get("radius", feature.get("distance"))
+    if size is not None and size <= 0:
+        return "N2", "a new size of zero or below"
+    if not selectors and kind != "shell":
+        return "N5", "no face is named"
+    found = part(before)
+    if not found:
+        return None
+    body, faces, blend = found
+    chosen = chosen_faces(selectors, body, faces)
+    if chosen is None:
+        return None
+    if isinstance(chosen, str):
+        return "N5", chosen
+    if kind == "shell":
+        return shell_fault(feature, body, faces, chosen)
+    if kind == "draft":
+        return draft_fault(feature, body, faces, chosen)
+    wanted = dict(resize_hole=("hole", "side"), resize_fillet=("round",), resize_chamfer=("cone",)).get(kind)
+    if wanted:
+        if any(f.kind not in wanted for f in chosen):
+            return "N5", "a face is not what is asked for"
+        # All rounds get the new size together, so each has half of the shorter wall.
+        every = len({id(f) for f in chosen}) == sum(f.kind in wanted for f in faces)
+        if blend and every and size > 1.005 * blend[1]:
+            return "N3", "a blend wider than its room"
+        return None
+    if kind == "move_faces" and len(chosen) == 1 and chosen[0].way:
+        by, way = feature["by"], chosen[0].way
+        if math.hypot(*cross(by, way)) > ROUNDED:
+            return None
+        for other, reach in spans(body):
+            # What was cut off or blended lies inside the solid, so the face has passed all of it.
+            if along(way, other) and -dot(by, way) >= reach - ROUNDED:
+                return "N4", "the face goes right through the part"
+    return None
+
+
 def largest(value):
     """The largest number anywhere in a document."""
     if isinstance(value, dict):
@@ -375,6 +627,8 @@ def impossible(history):
     for i, f in enumerate(features):
         if f["type"] in ("fillet", "chamfer"):
             fault = blend_fault(f, features[:i])
+        elif "open" in f or "faces" in f:
+            fault = face_fault(f, features[:i])
         else:
             loops = [p["profile"]["outer"] for p in f["profiles"]]
             fault = next(filter(None, map(outline_fault, loops)), None)

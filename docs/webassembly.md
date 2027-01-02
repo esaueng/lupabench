@@ -19,7 +19,7 @@ python3 -B tools/kernel.py wasm springrep --hosts node --pools boundary
   case whose time is up is stopped, and a crash ends only that case.
 - **A program can stay for a whole [job](jobs.md).** It then waits in its thread for the next request, and keeps its part. The files that a request names go with it into memory, and the
   file that it asks for comes back. When the job ends or gives up, so does the program.
-- **All generated sets**: [Precision](suites.md), [boundary cases](campaigns.md), versions 2 and 3, [requests that must be refused](must-refuse.md), 1,000 Synthetic
+- **All generated sets**: [Precision](suites.md), [boundary cases](campaigns.md), versions 2 and 3, [requests that must be refused](must-refuse.md), also of live parts, 1,000 Synthetic
   cases and the [larger parts](larger-parts.md). No found files yet. Whole jobs with STEP files run in the [trial](trial.md).
 
 A case is listed when its verdict or its grade is another one than on the desktop. For the others the report says how far apart the volumes and the areas are.

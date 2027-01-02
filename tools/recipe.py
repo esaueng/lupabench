@@ -692,15 +692,19 @@ def compiled(path, edits, direct=False):
 def witnesses(path):
     """How many witnesses of a case are right, wrong and not decided."""
     doc, found = json.loads(path.read_bytes()), Counter()
-    # A request that must be refused comes with one close to it that can be done.
-    doc = doc.get("possible", doc)
-    if "expected" in doc:
+    # A request that must be refused comes with one close to it that can be done, and may have a part before both.
+    start, doc = doc.get("start"), doc.get("possible", doc)
+    parts = [(doc.get("rebuilt", doc["history"]), doc["expected"])] if "expected" in doc else []
+    if start:
+        parts.append((dict(doc["history"], features=doc["history"]["features"][: start["features"]]), start["expected"]))
+    for history, expected in parts:
         # An edited part comes with the steps that make the finished part at once.
         try:
-            body = Body(steps.history(doc.get("rebuilt", doc["history"])))
+            body = Body(steps.history(history))
         except Undecided:
-            return Counter({"not decided": len(doc["expected"]["witnesses"]) or 1})
-        for p, want in doc["expected"]["witnesses"]:
+            found["not decided"] += len(expected["witnesses"]) or 1
+            continue
+        for p, want in expected["witnesses"]:
             got = body.inside(tuple(p))
             found["not decided" if got is None else "right" if got is want else "wrong"] += 1
     return found
