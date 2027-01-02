@@ -2,8 +2,9 @@
 
 `run` copies generated jobs, plants one mistake at one step of each copy and judges the copies. `answer` is the
 adapter in between. It has the kernel do something else than it was asked for, or changes what comes back. The
-judge is not told. A mistake counts as caught when the job ends at that very step, with the part graded `wrong`.
-The same job without the mistake has to be right to its end, or the catch proves nothing.
+judge is not told. A mistake counts as caught when the job ends at that very step, with the part graded `wrong`,
+and the report gives that step. The same job without the mistake has to be right to its end, or the catch proves
+nothing. The set `jobs` has every kind of mistake, and `ten-edits` has one at each step of a long job.
 
 tools/mistakes.py does the same with parts that are built in one go."""
 
@@ -47,6 +48,12 @@ SIZES = {
     "wrong-volume": "The right part with a wrong volume",
     "wrong-area": "The right part with a wrong area",
 }
+# The other set has one mistake at each step of a job of ten edits. Which one depends on what the step is.
+LONG = "ten-edits"
+STEPS = {f"step-{k}": f"Edit {k}" for k in range(1, 11)} | {"step-11": "The file is saved", "step-12": "The file is read back"}
+AT_STEP = dict(
+    edit=("edit-not-done", "half-way", "other-edit", "half-done"), save=("wrong-file", "changed-by-saving"), reopen=("older-part",)
+)
 # Jobs to choose from. The same for every run, so that a short run plants a part of what a long one does.
 GROUPS = 1000
 # A thin part has no room for a void, and the kernel may refuse what is planted.
@@ -199,14 +206,19 @@ MOVES = ("aside", "shift")
 RESIZES = ("wider", "bolts", "stouter", "rounder", "rolling", "rebevel", "level", "stretch", "taller", "deeper")
 
 
-def plant(steps, place, mistake, size, rng):
-    """What `answer` has to do for this mistake and the step where it shows, or None when a job has no such step."""
+def plant(steps, place, mistake, size, rng, only=None):
+    """What `answer` has to do for this mistake and the step where it shows, or None when a job has no such step.
+    With `only` an edit is spoiled only at that step."""
     import jobs
 
     kinds = [step["type"] for step, _ in steps]
+    if mistake in STEPS:
+        k = int(mistake.removeprefix("step-"))
+        ways = AT_STEP[kinds[k]]
+        return next(filter(None, (plant(steps, place, way, size, rng, k) for way in rng.sample(ways, len(ways)))), None)
     names = [step.get("name") for step, _ in steps]
     at = places(steps)
-    edited = [k for k, kind in enumerate(kinds) if kind == "edit"]
+    edited = [k for k, kind in enumerate(kinds) if kind == "edit" and (only is None or k == only or kinds[only] != "edit")]
 
     def one(found):
         found = list(found)
@@ -288,27 +300,36 @@ def plant(steps, place, mistake, size, rng):
     return plan(k, spoil=dict(mesh=mistake.removeprefix("mesh-"), where=rng.random()))
 
 
-def pool():
-    """Development jobs in an order that mixes their families: the id, the file beside it, the group and the variant."""
+def source(name):
+    """How the ids of the jobs of a set begin, their families, and what tells their steps."""
     import jobs
+    import ten_edits
+
+    return (ten_edits.KIND, ten_edits.FAMILIES, ten_edits.story) if name == LONG else ("job", jobs.FAMILIES, jobs.story)
+
+
+def pool(name=NAME):
+    """Development jobs in an order that mixes their families: the group, the family and the variant."""
     from intelligence import holdout
 
+    kind, families, _ = source(name)
     # Variants of a group are alike, so the first ones of all groups come first.
     for variant in range(4):
         for i in range(GROUPS):
-            family = jobs.FAMILIES[i % len(jobs.FAMILIES)]
-            group = f"job-{family}-1-{i:08d}"
+            family = families[i % len(families)]
+            group = f"{kind}-{family}-1-{i:08d}"
             if not holdout(group):
-                yield group, family, (variant + i // len(jobs.FAMILIES)) % 4
+                yield group, family, (variant + i // len(families)) % 4
 
 
-def run(options, published):
+def run(options, published, name=NAME):
     """Counts for every mistake and size: planted, caught, and families that hid it. `none` is the jobs themselves."""
     import jobs
     import suites
     from intelligence import holdout
 
-    plans = options.output / "plans"
+    folder, tell = options.output / name, source(name)[2]
+    plans = folder / "plans"
     plans.mkdir(parents=True)
     records, entries, used = [], {}, {}
 
@@ -316,25 +337,25 @@ def run(options, published):
         group, family, variant = job
         stem = f"{what}-{size:g}-{group}-{variant}".replace(".", "p")
         key = next(key for n in itertools.count() if not holdout(key := f"{stem}-{n}"))
-        document, file = jobs.case(key, group, family, variant)
-        steps = jobs.story(group, family, variant)[0]
-        slow = places(steps)[[step["type"] for step, _ in steps].index("cancel")]
+        document, file = jobs.case(key, group, family, variant, tell)
+        steps = tell(group, family, variant)[0]
+        slow = next((n for n, (step, _) in zip(places(steps), steps) if step["type"] == "cancel"), None)
         history = dict(format="lupabench.history/3", id=key)
         plan = dict(plan, id=key, slow=slow, history=history)
         (plans / f"{key}.json").write_bytes(suites.encode(plan))
         records.append((key, suites.encode(document), file))
         entries.setdefault((what, size), []).append((key, job, k, len(steps)))
 
-    for mistake in options.mistakes:
+    for mistake in (m for m in options.mistakes if (m in STEPS) == (name == LONG)):
         sizes = (0,)
         if mistake in SIZED:
-            kept = {SIZED[mistake][0], published.get(NAME, {}).get(mistake)} - {None}
+            kept = {SIZED[mistake][0], published.get(name, {}).get(mistake)} - {None}
             sizes = SIZED[mistake][1] if options.every_size else sorted(kept, reverse=True)
         for size in sizes:
             wanted = math.ceil(options.parts * SPARE.get(mistake, 1.25))
-            for job in pool():
+            for job in pool(name):
                 group, family, variant = job
-                steps = jobs.story(*job)[0]
+                steps = tell(*job)[0]
                 rng = random.Random(f"{mistake} {size} {group} {variant}")
                 found = plant(steps, (group, variant), mistake, size, rng)
                 if found:
@@ -347,14 +368,14 @@ def run(options, published):
     for job in used:
         add("none", 0, job, {}, None)
 
-    suites.write_suite(options.output / "suite", "job", FORMAT, "Apache-2.0", records)
+    suites.write_suite(folder / "suite", "job", FORMAT, "Apache-2.0", records)
     adapter = [str(a) for a in (sys.executable, "-E", __file__, "answer", plans, options.adapter)]
     if any(len(a.split()) != 1 for a in adapter):
         raise ValueError("a path to an adapter cannot have spaces")
-    command = [options.cli, "run", "--suite", options.output / "suite", "--output", options.output / "run"]
+    command = [options.cli, "run", "--suite", folder / "suite", "--output", folder / "run"]
     command += ["--adapter", " ".join(adapter), "--reference-adapter", options.adapter, "--jobs", str(options.jobs)]
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
-    ledger = json.loads((options.output / "run/ledger.json").read_bytes())
+    ledger = json.loads((folder / "run/ledger.json").read_bytes())
     return tally(entries, {row["id"]: row for row in ledger["rows"]}, options.parts)
 
 
@@ -368,7 +389,8 @@ def noticed(mistake, row, k, steps):
         before, now = ran[:k], ran[k : k + 1]
         said = row.get("fault") == FAULTS[mistake] and all(step["grade"] == "right" for step in before)
         return said and bool(now) and now[0]["grade"] != "right"
-    return len(ran) == k + 1 and ran[k]["verdict"] == "mismatch" and row.get("grade") == "wrong"
+    told = (row.get("cause") or "").startswith(f"step {k} " if k else "start, ")
+    return told and len(ran) == k + 1 and ran[k]["verdict"] == "mismatch" and row.get("grade") == "wrong"
 
 
 def tally(entries, rows, parts):
@@ -406,15 +428,25 @@ def markdown(counts):
     return re.sub(r"\.?0+%", "%", "\n".join(lines))
 
 
+def markdown_by_step(counts):
+    lines = ["| One mistake in a job of ten edits, when | Jobs | The report gives that step |", "|---|---:|---:|"]
+    lines += [f"| {text} | {n['planted']} | {n['caught']} |" for step, text in STEPS.items() for n in counts.get(step, [])]
+    return "\n".join(lines)
+
+
+def tables(counts):
+    return "\n\n".join(markdown_by_step(n) if name == LONG else markdown(n) for name, n in counts.items())
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    every = (*ALWAYS, *SIZES)
+    every = (*ALWAYS, *SIZES, *STEPS)
     commands = p.add_subparsers(dest="command", required=True)
     r = commands.add_parser("run", help="plant, judge and count")
     r.add_argument("--cli", type=Path, required=True)
     r.add_argument("--adapter", type=Path, required=True, help="a kernel that does jobs right. It reads the files as well")
     r.add_argument("--output", type=Path, required=True)
-    r.add_argument("--sets", nargs="+", choices=[NAME], default=[NAME], help="there is only this one")
+    r.add_argument("--sets", nargs="+", choices=[NAME, LONG], default=[NAME, LONG])
     r.add_argument("--mistakes", nargs="+", choices=every, default=every)
     r.add_argument("--parts", type=int, default=50, help="jobs for each mistake and size")
     r.add_argument("--every-size", action="store_true")
@@ -428,18 +460,19 @@ def main():
         counts = json.loads(options.counts.read_bytes())["sets"]
         limits["sets"] = publish(counts, limits["sets"])
         PUBLISHED.write_text(json.dumps(limits, indent=2, sort_keys=True) + "\n")
-        print(markdown(counts[NAME]))
+        print(tables(counts))
         return 0
     for name in ("cli", "adapter", "output"):
         setattr(options, name, getattr(options, name).resolve())
-    counts = {NAME: run(options, limits["sets"])}
+    wanted = [name for name in options.sets if any((m in STEPS) == (name == LONG) for m in options.mistakes)]
+    counts = {name: run(options, limits["sets"], name) for name in wanted}
     (options.output / "counts.json").write_text(json.dumps(dict(format=FORMAT, sets=counts), indent=1) + "\n")
-    print(markdown(counts[NAME]))
-    clean = counts[NAME]["none"][0]
+    print(tables(counts))
     # A job that the kernel itself gets wrong is left out, but such jobs have to stay rare.
     found = [line for line in failures(counts, limits["sets"]) if ": none " not in line]
-    if clean["caught"] < 0.95 * clean["planted"]:
-        found.append("too few jobs were right without a mistake. counts.json has their names")
+    for name, entries in counts.items():
+        if entries["none"][0]["caught"] < 0.95 * entries["none"][0]["planted"]:
+            found.append(f"{name}: too few jobs were right without a mistake. counts.json has their names")
     for line in found:
         print("missed: " + line, file=sys.stderr)
     return 1 if found else 0

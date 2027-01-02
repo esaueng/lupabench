@@ -427,6 +427,7 @@ class Counting(unittest.TestCase):
         self.assertEqual(doc["format"], mistakes.FORMAT)
         wanted = {name: {*mistakes.ALWAYS, *mistakes.SIZED} - mistakes.IMPOSSIBLE[name] for name in mistakes.SETS}
         wanted[job_mistakes.NAME] = {*job_mistakes.ALWAYS, *job_mistakes.SIZES}
+        wanted[job_mistakes.LONG] = {*job_mistakes.STEPS}
         self.assertEqual(set(doc["sets"]), set(wanted))
         for name, limits in doc["sets"].items():
             self.assertEqual(set(limits), {"none", *wanted[name]})

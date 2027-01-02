@@ -395,6 +395,7 @@ fn evaluate_live_refusal(
 ) -> Evaluated {
     let mut out = job::evaluate(out, job, config);
     out.row.features = history.features.len();
+    out.row.planned = None;
     out.history = Some(history);
     let steps = &out.row.steps;
     asked.answer = match steps.iter().find_map(|step| step.answer) {

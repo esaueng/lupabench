@@ -129,15 +129,17 @@ fn a_right_job_is_right_after_every_step() {
         (row.verdict, row.grade),
         (Verdict::Match, Some(Grade::Right))
     );
-    assert_eq!(row.features, 6);
+    assert_eq!((row.features, row.planned), (6, Some(8)));
     let stopped = &row.steps[6];
     assert_eq!(stopped.ended, Some(Ended::Kernel));
     // The edit itself takes three seconds.
     assert!(stopped.ms < 1000.0, "{stopped:?}");
     let report = Ledger::new(RunInfo::default(), vec![row]).markdown();
     for line in [
-        "**Jobs right after every step: 100.0%**",
-        "1 of 1 jobs are right after every step.",
+        "**Jobs completed: 100.0%** (1 of 1).",
+        "| Completed: right after every step | 1 |",
+        "| 3 edit | 1 | 1 |",
+        "| `move_faces` | 3 | 3 |",
         "| edit | 3 | 0 |",
         "| The kernel stopped and kept its part | 1 |",
     ] {

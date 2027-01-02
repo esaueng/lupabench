@@ -209,12 +209,13 @@ def swallowing(f, s, raw):
     f["profiles"][0]["profile"]["outer"]["segments"][0]["radius"] = 200 * s
 
 
-def edits(group, variant, shape):
+def edits(group, variant, shape, turn=0):
     """What the part has room for. Each has the features to ask for, the sizes after it, and changes of one feature that
-    make it impossible: the request's id in docs/test-parts.md, which feature, and new values for it or a function."""
+    make it impossible: the request's id in docs/test-parts.md, which feature, and new values for it or a function.
+    With another `turn` the amounts are others."""
     raw, s = (start := Part(group, variant)).raw, Part(group, variant).s
     high, found = shape.high, {}
-    share = lambda k, *values: values[raw[k] % len(values)]
+    share = lambda k, *values: values[(raw[k] + turn) % len(values)]
     side = 1 if raw[13] % 2 else -1
 
     def offer(name, do, wrong, **after):
@@ -383,8 +384,7 @@ def story(group, family, variant):
     shape, used, steps = begin(family, s, raw), set(), []
     file = None
     if family == "file":
-        holes = [spot for _, spot in shape.holes()]
-        file = step_file.block(start.at, start.way, shape.x1 - shape.x0, shape.deep, shape.high, holes)
+        file = step_file.part(start.at, start.way, shape)
     steps.append((dict(type="start"), draw(Part(group, variant), shape)))
 
     def go(**step):
@@ -421,9 +421,9 @@ def story(group, family, variant):
     return steps, file
 
 
-def case(key, group, family, variant):
+def case(key, group, family, variant, tell=story):
     """A job, and the STEP file that lies beside it, if any."""
-    (_, start), *steps = (told := story(group, family, variant))[0]
+    (_, start), *steps = (told := tell(group, family, variant))[0]
     file = told[1] and told[1].encode()
     if file:
         begin = dict(file=hashlib.sha256(file).hexdigest())
@@ -442,15 +442,15 @@ def case(key, group, family, variant):
     return document, file
 
 
-def jobs(groups, seed):
+def jobs(groups, seed, families=FAMILIES, tell=story, kind="job"):
     """Each job with its id, and the file beside it."""
     files = {}
 
     def build(key, group, family, variant):
-        document, files[key] = case(key, group, family, variant)
+        document, files[key] = case(key, group, family, variant, tell)
         return document
 
-    for key, data in records(groups, seed, FAMILIES, build, "job"):
+    for key, data in records(groups, seed, families, build, kind):
         yield key, data, files.pop(key)
 
 

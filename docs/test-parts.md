@@ -194,7 +194,7 @@ harder without a new design.
 
 In a browser, K9 may stop the worker and restore the part from a saved copy.
 
-The [trial](trial.md) has a small form of K3 and K4.
+K1 is in the [generated jobs](jobs.md#ten-edits), and so is K9. The [trial](trial.md) has a small form of K3 and K4.
 
 ## L. Questions about a part
 

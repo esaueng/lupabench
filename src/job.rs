@@ -101,6 +101,19 @@ impl Step {
         }
     }
 
+    /// The kinds of its features, each once.
+    fn asks(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for feature in self.features() {
+            let kind = serde_json::to_value(feature).ok();
+            let kind = kind.as_ref().and_then(|value| value["type"].as_str());
+            if let Some(kind) = kind.map(str::to_owned).filter(|kind| !found.contains(kind)) {
+                found.push(kind);
+            }
+        }
+        found
+    }
+
     fn features(&self) -> &[Feature] {
         match self {
             Self::Edit { features, .. }
@@ -825,8 +838,10 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
     let first = out.history.as_ref().map_or(0, |h| h.features.len());
     let later: usize = job.steps.iter().map(|step| step.features().len()).sum();
     out.row.features = first + later;
+    out.row.planned = Some(job.steps.len());
     let mut without = |mut row: Row| {
         row.features = out.row.features;
+        row.planned = out.row.planned;
         out.row = row;
     };
     let can = match config.adapter.call(&Request::Hello, config.timeout) {
@@ -868,12 +883,13 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
     let mut outcome = runner.open(job.open);
     let mut rest = job.steps.iter();
     let mut at = "start".to_owned();
-    let (mut kind, mut name) = ("start", None);
+    let (mut kind, mut name, mut asks) = ("start", None, Vec::new());
     loop {
         let row = *outcome.row;
         steps.push(StepRow {
             step: kind.to_owned(),
             name: name.take(),
+            asks: std::mem::take(&mut asks),
             verdict: row.verdict,
             cause: row.cause.clone(),
             grade: row.grade,
@@ -896,6 +912,7 @@ pub(crate) fn evaluate(mut out: Evaluated, job: Job, config: &Config) -> Evaluat
         };
         kind = step.kind();
         name = step.name().map(str::to_owned);
+        asks = step.asks();
         at = format!("step {} {kind}", steps.len());
         outcome = runner.step(step);
     }

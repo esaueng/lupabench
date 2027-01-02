@@ -144,8 +144,8 @@ jobs:
           python3 -B tests/design.py target/occt-probes target/occt-kernel
       - name: The later pools and the impossible requests are reproducible
         run: |
-          for pool in features refusals live richer; do python3 -B tools/$pool.py --output target/pools/$pool; done
-          (cd target/pools && sha256sum --check ../../baselines/generated-v{2,3,4}.sha256)
+          for pool in features refusals live richer jobs ten_edits; do python3 -B tools/$pool.py --output target/pools/$pool; done
+          (cd target/pools && sha256sum --check ../../baselines/generated-{v2,v3,v4,jobs}.sha256)
 
   # Does the judge catch wrong work (mistakes, job_mistakes) and accept right work (right_work)?
   judge:
@@ -156,7 +156,7 @@ jobs:
         test: [mistakes, right_work]
         sets: [boundary edits, features corners, richer shapes, larger synthetic-formula, precision synthetic pairs reference-only]
         # The same mistakes in edits of a live part.
-        include: [{test: job_mistakes, sets: jobs}]
+        include: [{test: job_mistakes, sets: jobs ten-edits}]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

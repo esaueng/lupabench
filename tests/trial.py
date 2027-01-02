@@ -24,6 +24,7 @@ import step_edges
 import step_file
 import suites
 import trial
+from jobs import Shape
 
 TOOLS = [Path(word).resolve() for word in sys.argv[1:]]
 sys.argv = sys.argv[:1]
@@ -226,7 +227,7 @@ class Times(unittest.TestCase):
 
 
 # A block with two holes, and the same file with the wall of one hole the wrong way round.
-SOUND = step_file.block(lambda *p: p, lambda *d: d, 9, 6, 2, [(-2, 0, 1), (2, 0, 0.5)])
+SOUND = step_file.part(lambda *p: p, lambda *d: d, Shape(2, x0=-4.5, x1=4.5, deep=6, hole=(-2, 0, 1), other=(2, 0, 0.5)))
 BENT = re.sub(r"(FACE_OUTER_BOUND\('',#\d+,)\.T\.(\);(?:\n#.*)?\n#\d+=ADVANCED_FACE\('',\(#\d+\),#\d+,\.F\.)", r"\1.F.\2", SOUND, count=1)
 
 
@@ -238,7 +239,7 @@ class Edges(unittest.TestCase):
 
     def test_a_sound_file(self):
         self.assertIsNone(self.fault(SOUND))
-        self.assertIsNone(self.fault(step_file.block(lambda x, y, z: (z, x, y), lambda x, y, z: (z, x, y), 3, 2, 1, [])))
+        self.assertIsNone(self.fault(step_file.part(lambda x, y, z: (z, x, y), lambda x, y, z: (z, x, y), Shape(1, x0=-1.5, x1=1.5, deep=2))))
         self.assertIsNone(step_edges.fault((ROOT / "fixtures/files/block-with-hole.step").read_bytes()))
 
     def test_one_edge_the_wrong_way(self):
