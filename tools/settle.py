@@ -245,7 +245,7 @@ def mistakes(doc, k, asked=(), instead=None):
         # What the last edit does not touch has the same points as before it.
         here = [one for one, f in zip(here, parts[k]["features"][1:]) if f not in before["features"]]
         if planned(asked):
-            here += astray(now, design.called(doc, name), larger)
+            here += astray(now, design.called(doc, name), parts[k], larger)
             # The design itself is none of the parts here.
             others = [design.history(doc), *others]
     else:
@@ -257,19 +257,23 @@ def mistakes(doc, k, asked=(), instead=None):
 AMOUNT, ANOTHER = "the edit goes too far", "is done instead"
 
 
-def astray(now, edit, larger=None):
-    """An edit that does not go as far as asked, or farther, and each of the other edits in its place. Those are of the design as it is now."""
+def astray(now, edit, part, larger=None):
+    """An edit that does not go as far as asked, or farther, and each of the other edits in its place. Those are of the design as it is now, and `part` is what
+    the right one makes."""
     if made := too_far(now, edit, (larger or {}).get(AMOUNT, TOO_FAR)):
         yield AMOUNT, made
     for other in now["edits"]:
-        # A step that is added last is not another edit if the design adds it in between.
-        if other["id"] == edit["id"] or design_edits.PLACE.fullmatch(other["id"]) or "add" in edit and "add" in other:
+        if other["id"] == edit["id"] or design_edits.PLACE.fullmatch(other["id"]):
             continue
         try:
-            yield f"{other['id']} {ANOTHER}", design.history(design.edited(now, other["id"]))
+            made = design.history(design.edited(now, other["id"]))
         except design.DesignError:
             # Not in this size, or what it takes away is gone.
             continue
+        # The same step is added last here, and somewhere in between in the design. That is no other edit.
+        if "add" in edit and "add" in other and all(f in part["features"] for f in made["features"]):
+            continue
+        yield f"{other['id']} {ANOTHER}", made
 
 
 def too_far(now, edit, shares):

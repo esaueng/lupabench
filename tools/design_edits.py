@@ -86,10 +86,12 @@ def alike(doc):
 def made(now, edits, one, first=None):
     """An edit as a plan asks for it, of the design as it is now. `first` is the one that the row starts from."""
     edit, share = edits[one["edit"]], one.get("share", 1)
-    if one.get("back"):
+    if one.get("back") is True and "share" not in one:
         return put_back(now, edit, first or now)
-    if "back" in one or type(share) not in (int, float) or not 0 < abs(share) <= FARTHEST:
-        raise design.DesignError(f"{edit['id']}: back is true or not there, and a share is at most {FARTHEST} either way and not zero")
+    if "back" in one:
+        raise design.DesignError(f"{edit['id']}: back is true or not there, and has no share")
+    if type(share) not in (int, float) or not 0 < abs(share) <= FARTHEST:
+        raise design.DesignError(f"{edit['id']}: a share is at most {FARTHEST} either way and not zero")
     if "direct" in edit:
         return scaled(edit, share)
     if edit.get("change") or edit.get("remove") or share != 1:
@@ -175,19 +177,42 @@ def documents(path, chosen):
     """The jobs of a plan, each with its id, as a file has it, and its STEP file. And for those that cannot be, why not. `chosen` finds the file of a
     design, and gives its bytes and who wrote it."""
     doc, plan = read(path)
-    beside, own = place_of(path, doc["id"]), path.parent / "answers" / path.name
-    parts = [json.loads(file.read_bytes())["parts"] if file.is_file() else {} for file in (beside.parent / "answers" / beside.name, own)]
-    start = parts[0].get(doc["id"])
-    data, by = chosen(doc["id"], start) if start else (None, None)
+    (begins, old), (answers, older) = answered(place_of(path, doc["id"]), doc, [None]), answered(path, doc, asked(plan))
+    start, old, data, by, why = begins.get(doc["id"]), old | older, None, None, "no file to start from"
+    try:
+        data, by = chosen(doc["id"], start) if start else (None, None)
+    except NoFile as error:
+        why = str(error)
     file = data and hashlib.sha256(data).hexdigest()
-    for key, task, begin, steps in jobs(doc, plan, start, parts[1], file, by) if data else [(key, None, None, None) for key in planned(doc, plan)]:
+    made = {key: some for key, *some in jobs(doc, plan, start, answers, file, by)} if data else {}
+    for key, parts in planned(doc, plan).items():
+        task, begin, steps = made.get(key, (None, None, None))
         about = dict(design=doc["id"], edits_of=plan.get("edits_of", doc["id"]), family=doc["family"], task=task, steps=len(doc["steps"]))
         job = steps and encode(dict(format="lupabench.job/1", id=key, start=begin, steps=steps, parameters=about))
-        yield key, job, data, None if steps else "no settled answer" if data or not start else "no file to start from"
+        lack = "an answer was settled for something else" if old & parts else "no settled answer" if parts - {*begins, *answers} else why
+        yield key, job, data, None if steps else lack
+
+
+def answered(path, doc, asked):
+    """The answers that are beside a design or a plan, by the name of the part. And the names of those that were settled for something else than what is
+    asked for now."""
+    import settle
+    file = path.parent / "answers" / path.name
+    saved = json.loads(file.read_bytes())["parts"] if file.is_file() else {}
+    there = {name: (saved[name], history, direct) for history, direct in settle.forms(doc, asked) if (name := history["id"]) in saved}
+    good = {name: answer for name, (answer, history, direct) in there.items() if settle.intact(answer) and settle.fresh(answer, history, direct)}
+    return good, {*there} - {*good}
 
 
 def planned(doc, plan):
-    return [*(f"{doc['id']}--{one['edit']}" for one in plan["alone"]), *([f"{doc['id']}--row"] if plan["row"] else [])]
+    """The jobs of a plan, each with the names of the parts that need an answer."""
+    alone, row = asked(plan)[: len(plan["alone"])], asked(plan)[len(plan["alone"]) :]
+    name = lambda state: f"{doc['id']}--{state}"
+    return {name(state): {doc["id"], name(state)} for state in alone} | ({name("row"): {doc["id"], *map(name, row)}} if row else {})
+
+
+class NoFile(ValueError):
+    """There is none for this design, or none that a job can start from. Then its jobs are missing, and the others are not."""
 
 
 def files(folder, index):
@@ -204,12 +229,12 @@ def files(folder, index):
             return None, None
         path = folder / writer / f"{name}.step" if index else folder / f"{name}.step"
         if not path.is_file():
-            raise ValueError(f"{path} is not there")
+            raise NoFile(f"{path} is not there")
         data = path.read_bytes()
         if index and (part["answer"] != answer["digest"] or part["files"][writer]["sha256"] != hashlib.sha256(data).hexdigest()):
             raise ValueError(f"{path} is not the file that the index has for this design")
         if why := step_edges.fault(data):
-            raise ValueError(f"no job can start from {path}: {why}")
+            raise NoFile(f"no job can start from {path}: {why}")
         return data, called.get(writer)
 
     return chosen

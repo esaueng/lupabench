@@ -67,7 +67,7 @@ mistakes are planted for each edit:
 | A step left out | Each step that the edit changes or adds |
 
 A [test point](answers.md#test-points) has to show each of them, and the judge has to call the part wrong. It gets that part from a real kernel. Only if the edit went too far, or another one
-is done, and no kernel can make that, the test points alone have to do. In the 20 rows this was never needed: 3,436 mistakes were planted, 11 of them cannot be made at all, and the
+is done, and no kernel can make that, the test points alone have to do. In the 20 rows this was never needed: 3,438 mistakes were planted, 11 of them cannot be made at all, and the
 judge called all the others wrong.
 
 The answers are in `designs/edits/answers`. They say which two kernels agreed, and not what any other kernel made of the edit.
@@ -85,7 +85,8 @@ python3 -B tools/design_edits.py designs/edits/*.json --check
 python3 -B tools/settle.py designs/edits/*.json --check
 ```
 
-A job without a settled answer for every step, or without a file to start from, is not written. The tool names each of these and says why. They are [missing](answers.md#missing-jobs), and a report has to count them.
+A job without a settled answer for every step, or without a file to start from, is not written. Nor is one with an answer that was settled for something else, such as another
+amount. The tool names each of these and says why. They are [missing](answers.md#missing-jobs), and a report has to count them.
 
 ## What it does not show
 

@@ -4,8 +4,10 @@
 
 With the program and the toy adapter it settles a small plan with two kernels that are both the toy, and runs its jobs."""
 
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -165,6 +167,8 @@ class Plans(Case):
             (dict(alone=[dict(edit="taller", share=2.5)]), "a share is at most 2"),
             (dict(alone=[dict(edit="taller", share=True)]), "a share is at most 2"),
             (dict(alone=[dict(edit="taller", back=False)]), "back is true or not there"),
+            (dict(row=[dict(edit="no-holes"), dict(edit="taller"), dict(edit="no-holes", back="false")]), "back is true or not there, and has no share"),
+            (dict(row=[dict(edit="no-holes"), dict(edit="taller"), dict(edit="no-holes", back=True, share=1)]), "back is true or not there, and has no share"),
             (dict(alone=[dict(edit="no-holes", share=0.5)]), "only an edit that changes nothing but sizes"),
             (dict(alone=[dict(edit="knob", share=0.5)]), "nobody can do this to a finished part"),
             (dict(alone=[dict(edit="third")]), "third copies hole, which a finished part does not know by its name"),
@@ -204,19 +208,39 @@ class Plans(Case):
         self.assertEqual(found, ["without step knob", "taller is done instead", "lower is done instead", "wider is done instead", "no-holes is done instead", "the part of post",
                                  "the part of post--taller"])
 
+    def test_another_step_in_its_place_is_another_edit(self):
+        """Also in the place of one that comes back."""
+        peg = dict(id="peg", add=[KNOB | dict(id="peg", sketch=SKETCH({"circle": {"center": [10, 2], "diameter": 1}}))])
+        row = [dict(edit="knob"), dict(edit="no-holes"), dict(edit="taller"), dict(edit="no-holes", back=True)]
+        doc, plan = design_edits.read(self.write(PLAN | dict(row=row), HOLED | dict(edits=[*HOLED["edits"], peg])))
+        planted = lambda k: {what: made for what, made in settle.mistakes(doc, k, design_edits.asked(plan)) if what.endswith("is done instead")}
+        self.assertEqual([*planted(1)], [f"{name} is done instead" for name in ("taller", "lower", "wider", "no-holes", "peg")])
+        self.assertEqual({f["name"] for f in planted(1)["peg is done instead"]["features"]}, {"post", "hole", "holes", "peg"})
+        # The knob is there by now, so it cannot come again.
+        self.assertEqual([*planted(4)], [f"{name} is done instead" for name in ("taller", "lower", "wider", "peg")])
+
 
 class Files(Case):
     """Which file a job gets, and what becomes of one that cannot be."""
 
     def setUp(self):
         super().setUp()
-        self.write()
-        box = lambda tall: dict(volume=240 * tall, area=480 + 64 * tall, bbox=dict(min=[0, 0, 0], max=[20, 12, tall]), shells=1, clearance=0.5, digest=f"{tall}",
-                                points=dict(post=[[[1, 1, tall - 0.5], True], [[1, 1, tall + 0.5], False]]))
-        self.answers = {"post--taller": box(53), "post--r1": box(56), "post--r1--r2": box(60.5), "post--r1--r2--r3": box(54.5)}
-        for path, parts in (self.folder / "answers/post.json", {"post": box(50)}), (settle.kept(self.path), self.answers):
+        self.start = design_edits.load(self.write().parent.parent / "post.json")
+        self.answers = {"post--taller": 53, "post--r1": 56, "post--r1--r2": 60.5, "post--r1--r2--r3": 54.5}
+        for path in self.folder / "answers/post.json", settle.kept(self.path):
             path.parent.mkdir()
-            path.write_text(json.dumps(dict(parts=parts)))
+        self.settle(self.start, [None], self.folder / "answers/post.json", {"post": 50})
+        self.settle(*settle.read(self.path), settle.kept(self.path), self.answers)
+
+    def settle(self, doc, asked, path, heights):
+        """Write answers as if they were settled."""
+        parts = {}
+        for history, direct in settle.forms(doc, asked):
+            if tall := heights.get(name := history["id"]):
+                part = dict(history=settle.digest(history), volume=240 * tall, area=480 + 64 * tall, bbox=dict(min=[0, 0, 0], max=[20, 12, tall]), shells=1, clearance=0.5,
+                            points=dict(post=[[[1, 1, tall - 0.5], True], [[1, 1, tall + 0.5], False]]))
+                parts[name] = settle.signed(part | (dict(by_faces=dict(history=settle.digest(direct))) if direct else {}))
+        path.write_text(json.dumps(dict(parts=parts)))
 
     def found(self, chosen=lambda name, answer: (b"a file", None)):
         return {key: (json.loads(job) if job else None, why) for key, job, _, why in design_edits.documents(self.path, chosen)}
@@ -234,13 +258,43 @@ class Files(Case):
 
     def test_missing_jobs(self):
         """They are named, each with the reason. A row needs every answer on its way."""
-        settle.kept(self.path).write_text(json.dumps(dict(parts={name: one for name, one in self.answers.items() if name != "post--r1--r2"})))
-        self.assertEqual({key: why for key, (_, why) in self.found().items()}, {"post--taller": None, "post--row": "no settled answer"})
         self.assertEqual({key: why for key, (_, why) in self.found(lambda *_: (None, None)).items()}, dict.fromkeys(["post--taller", "post--row"], "no file to start from"))
+        self.settle(*settle.read(self.path), settle.kept(self.path), {name: tall for name, tall in self.answers.items() if name != "post--r1--r2"})
+        self.assertEqual({key: why for key, (_, why) in self.found().items()}, {"post--taller": None, "post--row": "no settled answer"})
         settle.kept(self.path).unlink()
         self.assertEqual({why for _, why in self.found().values()}, {"no settled answer"})
         (self.folder / "answers/post.json").unlink()
         self.assertEqual({why for _, why in self.found().values()}, {"no settled answer"})
+
+    def test_an_answer_to_something_else(self):
+        """A plan asks for another amount than the one that was settled. Or the design has changed, or the answer itself."""
+        old = "an answer was settled for something else"
+        self.write(PLAN | dict(alone=[dict(edit="taller", share=0.25)]))
+        self.assertEqual({key: why for key, (_, why) in self.found().items()}, {"post--taller": old, "post--row": None})
+        self.write(PLAN | dict(row=[*PLAN["row"][:2], dict(edit="taller", share=-0.75)]))
+        self.assertEqual({key: why for key, (_, why) in self.found().items()}, {"post--taller": None, "post--row": old})
+        self.write(PLAN, POST | dict(dimensions=POST["dimensions"] | dict(tall=dict(value=51, min=20, max=90))))
+        self.assertEqual({why for _, why in self.found().values()}, {old})
+        self.write()
+        saved = json.loads(settle.kept(self.path).read_bytes())
+        saved["parts"]["post--taller"]["volume"] += 1
+        settle.kept(self.path).write_text(json.dumps(saved))
+        self.assertEqual({key: why for key, (_, why) in self.found().items()}, {"post--taller": old, "post--row": None})
+
+    def test_one_file_that_is_not_there(self):
+        """The jobs of the other designs come all the same."""
+        other = self.folder / "edits/pole.json"
+        (self.folder / "pole.json").write_text(json.dumps(POST | dict(id="pole")))
+        other.write_text(json.dumps(PLAN | dict(design="pole")))
+        self.settle(POST | dict(id="pole"), [None], self.folder / "answers/pole.json", {"pole": 50})
+        self.settle(*settle.read(other), settle.kept(other), {name.replace("post", "pole"): tall for name, tall in self.answers.items()})
+        (self.folder / "pole.step").write_text("a file")
+        out = io.StringIO()
+        words = ["design_edits.py", self.path, other, "--files", self.folder, "--output", self.folder / "suite"]
+        with patch.object(step_edges, "fault", lambda data: None), patch.object(sys, "argv", [*map(str, words)]), contextlib.redirect_stdout(out):
+            self.assertEqual(design_edits.main(), 0)
+        missing = f"{self.folder}/post.step is not there"
+        self.assertEqual(out.getvalue().splitlines(), ["2 jobs written", "2 jobs are missing", f"post--taller: {missing}", f"post--row: {missing}"])
 
     def test_the_file_that_an_index_has_chosen(self):
         files, index = self.folder / "files", self.folder / "start-files.json"
@@ -266,9 +320,9 @@ class Files(Case):
                 index.write_text(json.dumps(dict(kernels=kernels, parts=dict(post=part | change))))
                 with self.assertRaisesRegex(ValueError, "is not the file that the index has for this design"):
                     design_edits.files(files, index)("post", dict(digest="50"))
-        with self.assertRaisesRegex(ValueError, "no job can start from .*post.step"):
+        with self.assertRaisesRegex(design_edits.NoFile, "no job can start from .*post.step"):
             design_edits.files(files, None)("post", dict(digest="50"))
-        with self.assertRaisesRegex(ValueError, "pole.step is not there"):
+        with self.assertRaisesRegex(design_edits.NoFile, "pole.step is not there"):
             design_edits.files(files, None)("pole", dict(digest="50"))
 
 
