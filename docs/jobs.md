@@ -41,6 +41,23 @@ the kernel's own mesh. LupaBench checks the whole job before a kernel sees it.
 - **The saved file is read by another program.** In the kernel that wrote it, a mistake could cancel itself out.
 - A refusal by the adapter, before the kernel was asked, is a `match-loose` here as well.
 
+## What the report says
+
+`summary.md` begins with the share of **jobs completed**. A job is completed when its part is right after every step. Then follow:
+
+- **How each job ended,** best first: completed, close, refused, out of time, crashed, wrong. A job with a part that was only close to the answer is not completed, and it is not wrong either.
+- **How far the jobs came:** how many reached each step, and how they came out of it.
+- **The edits by what they ask for,** such as `move_faces`. That shows what a kernel finds hard.
+- **Where a job stopped being right:** the step, its name and what was wrong. When the part was only close there, the step that ended the job follows. The report names up to 40 jobs, and `ledger.json` has all. Held-out jobs are only counted.
+
+```text
+| Job | Step | Name | What happened |
+| `long-disc-1-00000007-2-0` | 7 of 12, edit | `wider` | Wrong: volume |
+```
+
+Sometimes a job cannot be judged, as when the other kernel fails on a saved file. That is not held against the kernel under test. The report then gives the share twice: of the jobs
+that were judged, and with the others counted as failed.
+
 ## When something is given up
 
 After `after_ms` the harness sends a `cancel` and waits two seconds. The time limit of a case holds here too. The report says how each such step ended:
@@ -55,8 +72,12 @@ The copy is written just before the slow step, and its time is not counted.
 
 ## The generated jobs
 
-`tools/jobs.py` makes jobs whose answer follows from the dimensions at every step, with no kernel. It keeps a part as its sizes, and an edit is a request and the sizes
-afterwards.
+The answers of these jobs follow from the dimensions at every step, with no kernel. A part is kept as its sizes, and an edit is a request and the sizes
+afterwards. There are two pools.
+
+### Every kind of step
+
+`tools/jobs.py` makes short jobs that have all kinds of steps but `rebuild`.
 
 | Family | The part |
 |---|---|
@@ -71,6 +92,17 @@ the [test parts](test-parts.md#n-must-be-refused). As in the other pools each jo
 
 The answers were checked in three ways: every test point and every face that an edit names against a second description of the part, every part against the same part built at once by
 two kernels, and the jobs themselves in both.
+
+### Ten edits
+
+`tools/ten_edits.py` makes test part [K1](test-parts.md#k-jobs): a part is read from a STEP file, edited ten times, saved, and read back. That makes twelve steps after the start.
+
+- **The parts** are those of the table above. All of them start from a file here, so the last family is called `block`.
+- **The edits** are the same 22, and three that put back a hole, a ring of bolt holes or a boss after another edit has taken it away.
+- **An edit can come up to three times,** with another amount or on another feature, and never twice in a row.
+- **There is always room.** An edit that would leave too little between two things, or a wall that is too thin, is not asked for. So a refusal is never right here.
+
+Two unrelated kernels do all development jobs of this pool right to the end.
 
 ## Does the judge notice wrong work?
 
@@ -99,25 +131,29 @@ adapter has the kernel do something else, or changes the answer. A mistake count
 | A loose piece or a closed void, by a share of the volume | from 0.001% |
 | The right part with a wrong volume or a wrong area | from 0.1% |
 
+The jobs of ten edits get one mistake each: an edit not done, done by half, done the other way or mistaken for another one, a wrong saved file, or an older part read back. It was
+planted in 200 jobs at each of the twelve steps. All 2,400 jobs ended at that very step, and the report gave it.
+
 Each of these jobs also ran without a mistake. One that the kernel itself gets wrong is left out.
 
 ## Run it
 
 ```sh
-python3 -B tools/jobs.py --groups 80 --output cache/jobs
-target/release/lupabench run --suite cache/jobs --adapter "$ADAPTER" --reference-adapter "$READER" \
-  --output results/jobs
-# Does the judge notice wrong work? CI runs this with 20 jobs for each mistake. The table above comes from 200.
+python3 -B tools/ten_edits.py --groups 80 --output cache/ten-edits
+target/release/lupabench run --suite cache/ten-edits --adapter "$ADAPTER" --reference-adapter "$READER" \
+  --output results/ten-edits
+# The same for `tools/jobs.py`, which has every kind of step.
+# Does the judge notice wrong work? CI runs this with 20 jobs for each mistake. The numbers above come from 200.
 python3 -B tools/job_mistakes.py run --cli target/release/lupabench --adapter target/occt-probes \
   --parts 20 --output results/job-mistakes
 ```
 
 The reader of the saved files has to be another kernel than the one under test. For Open CASCADE the adapter of springrep does that, and for all others `target/occt-reference`.
-`lupabench case --suite cache/jobs --id ID` runs one job again. With `--output` it keeps the requests that the adapter got,
+`lupabench case --suite cache/ten-edits --id ID` runs one job again. With `--output` it keeps the requests that the adapter got,
 one in each line of `request.json`.
 
 ## What it does not show
 
 - **Real parts.** These are simple, so that a formula knows them after every step. The [trial](trial.md) has real ones, and also changes an early dimension and builds them again.
-- **Long sessions.** Three edits show no growing memory and no slow decay.
+- **Long sessions.** Ten edits show no growing memory and no slow decay.
 - **Browsers.** These jobs run on the desktop alone. Those of the trial also run in Node, Chrome and Firefox.

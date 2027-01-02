@@ -289,6 +289,21 @@
       "wrong-depth": 0.01,
       "wrong-size": 0.001,
       "wrong-volume": 0.001
+    },
+    "ten-edits": {
+      "none": 0,
+      "step-1": 0,
+      "step-10": 0,
+      "step-11": 0,
+      "step-12": 0,
+      "step-2": 0,
+      "step-3": 0,
+      "step-4": 0,
+      "step-5": 0,
+      "step-6": 0,
+      "step-7": 0,
+      "step-8": 0,
+      "step-9": 0
     }
   }
 }

@@ -7,6 +7,7 @@ LICENSE
 NOTICE
 README.md
 baselines/abc-v1.sha256
+baselines/generated-jobs.sha256
 baselines/generated-v1.sha256
 baselines/generated-v2.sha256
 baselines/generated-v3.sha256
@@ -130,6 +131,7 @@ src/experiment.rs
 src/geom.rs
 src/history.rs
 src/job.rs
+src/job_report.rs
 src/judge.rs
 src/ledger.rs
 src/lib.rs
@@ -253,6 +255,7 @@ tools/step_edges.py
 tools/step_file.py
 tools/steps.py
 tools/suites.py
+tools/ten_edits.py
 tools/trial.py
 tools/wasm/ask.py
 tools/wasm/host.mjs

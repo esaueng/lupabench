@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::corpus::{is_holdout, shown};
 use crate::geom::Aabb;
+use crate::job_report;
 use crate::judge::{Comparison, Fault, Grade, INVALID_RESULT, Verdict};
 use crate::measure::{Estimate, Own};
 use crate::protocol::{Body, Refuser};
@@ -152,6 +153,9 @@ pub struct StepRow {
     /// Its name in the job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The kinds of features that it asks for, such as `move_faces`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<String>,
     /// Whether the part is right after it.
     pub verdict: Verdict,
     /// Why not.
@@ -210,6 +214,9 @@ pub struct Row {
     /// that one, or about the worst of those that are right.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<StepRow>,
+    /// For a job: how many steps come after its start. So many would be in `steps`, and the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<usize>,
     /// History feature count.
     #[serde(default)]
     pub features: usize,
@@ -439,65 +446,6 @@ impl Ledger {
         s
     }
 
-    /// The report's section on jobs. Empty when there are none.
-    fn jobs_markdown(&self) -> String {
-        use std::fmt::Write as _;
-        let mut s = String::new();
-        let jobs: Vec<&Row> = self.rows.iter().filter(|r| !r.steps.is_empty()).collect();
-        if jobs.is_empty() {
-            return s;
-        }
-        let right = jobs.iter().filter(|r| r.verdict.reproduced()).count();
-        let _ = writeln!(
-            s,
-            "\n## Jobs\n\n{right} of {} jobs are right after every step. A job ends with its first wrong step.\n\n| Step | Right | Wrong | Median time | Longest |\n|---|---:|---:|---:|---:|",
-            jobs.len()
-        );
-        let steps = || jobs.iter().flat_map(|r| &r.steps);
-        let times = |of: &dyn Fn(&&StepRow) -> bool| {
-            let mut all: Vec<f64> = steps().filter(of).map(|step| step.ms).collect();
-            all.sort_by(f64::total_cmp);
-            let at = |i: usize| {
-                all.get(i)
-                    .map_or_else(|| "–".to_owned(), |ms| format!("{ms:.0} ms"))
-            };
-            let last = all.len().saturating_sub(1);
-            format!("{} | {}", at(last / 2), at(last))
-        };
-        for kind in ["start", "edit", "refuse", "cancel", "save", "reopen"] {
-            let of = |right: bool| {
-                let found = steps().filter(|step| step.step == kind);
-                found
-                    .filter(|step| step.verdict.reproduced() == right)
-                    .count()
-            };
-            if of(true) + of(false) > 0 {
-                let times = times(&|step| step.step == kind && step.verdict.reproduced());
-                let _ = writeln!(s, "| {kind} | {} | {} | {times} |", of(true), of(false));
-            }
-        }
-        let given_up = steps().filter(|step| step.ended.is_some()).count();
-        if given_up == 0 {
-            return s;
-        }
-        let _ = writeln!(
-            s,
-            "\n{given_up} steps were given up. The time is from the cancel until the part was usable again, or how long a finished edit took.\n\n| How it ended | Steps | Median time | Longest |\n|---|---:|---:|---:|"
-        );
-        for (ended, text) in [
-            (Ended::Kernel, "The kernel stopped and kept its part"),
-            (Ended::Restart, "A new process opened a saved copy"),
-            (Ended::Finished, "The edit was finished first"),
-        ] {
-            let count = steps().filter(|step| step.ended == Some(ended)).count();
-            if count > 0 {
-                let times = times(&|step| step.ended == Some(ended));
-                let _ = writeln!(s, "| {text} | {count} | {times} |");
-            }
-        }
-        s
-    }
-
     /// The report's section on grades, empty when nothing was graded.
     fn grades_markdown(&self) -> String {
         use std::fmt::Write as _;
@@ -661,39 +609,41 @@ impl Ledger {
             self.run.reference
         );
         let impossible = self.rows.iter().any(|r| r.must_refuse.is_some());
-        let _ = writeln!(
-            s,
-            "**{}: {:.1}%** ({} of {} scored; strict match {:.1}%).\n",
-            if impossible {
-                "Impossible requests refused"
-            } else if self.rows.iter().any(|r| !r.steps.is_empty()) {
-                "Jobs right after every step"
-            } else {
-                "Reference parts reproduced"
-            },
-            score.reproduced_percent,
-            score.verdicts[Verdict::Match.name()] + score.verdicts[Verdict::MatchLoose.name()],
-            score.scored,
-            score.strict_percent
-        );
-        let conversion = self
-            .rows
-            .iter()
-            .filter(|r| {
-                r.verdict == Verdict::UnsupportedFeature
-                    && r.cause
-                        .as_deref()
-                        .is_some_and(|c| c.starts_with("history:"))
-            })
-            .count();
-        let attempted = score.scored - conversion;
-        let reproduced =
-            score.verdicts[Verdict::Match.name()] + score.verdicts[Verdict::MatchLoose.name()];
-        let _ = writeln!(
-            s,
-            "Candidate reproduced {reproduced} of {attempted} attempted cases. Unsupported histories before execution: {conversion}. Excluded references or inputs: {}.\n",
-            score.total - score.scored
-        );
+        if let Some(text) = job_report::headline(self) {
+            s.push_str(&text);
+        } else {
+            let _ = writeln!(
+                s,
+                "**{}: {:.1}%** ({} of {} scored; strict match {:.1}%).\n",
+                if impossible {
+                    "Impossible requests refused"
+                } else {
+                    "Reference parts reproduced"
+                },
+                score.reproduced_percent,
+                score.verdicts[Verdict::Match.name()] + score.verdicts[Verdict::MatchLoose.name()],
+                score.scored,
+                score.strict_percent
+            );
+            let conversion = self
+                .rows
+                .iter()
+                .filter(|r| {
+                    r.verdict == Verdict::UnsupportedFeature
+                        && r.cause
+                            .as_deref()
+                            .is_some_and(|c| c.starts_with("history:"))
+                })
+                .count();
+            let attempted = score.scored - conversion;
+            let reproduced =
+                score.verdicts[Verdict::Match.name()] + score.verdicts[Verdict::MatchLoose.name()];
+            let _ = writeln!(
+                s,
+                "Candidate reproduced {reproduced} of {attempted} attempted cases. Unsupported histories before execution: {conversion}. Excluded references or inputs: {}.\n",
+                score.total - score.scored
+            );
+        }
         if let Some(spec) = &self.run.experiment {
             let _ = writeln!(
                 s,
@@ -706,7 +656,7 @@ impl Ledger {
             let _ = writeln!(s, "| {} | {} |", v.name(), score.verdicts[v.name()]);
         }
         s.push_str(&self.refusals_markdown());
-        s.push_str(&self.jobs_markdown());
+        s.push_str(&job_report::section(self));
         s.push_str(&self.grades_markdown());
         s.push_str(&self.numbers_markdown());
         for v in Verdict::ALL.into_iter().filter(|v| *v != Verdict::Match) {
@@ -1177,6 +1127,7 @@ mod tests {
             comparison: None,
             result: None,
             steps: Vec::new(),
+            planned: None,
             features: 1,
             ms: 1.0,
         }

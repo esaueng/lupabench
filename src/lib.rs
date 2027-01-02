@@ -11,6 +11,7 @@ pub mod deepcad;
 pub mod geom;
 pub mod history;
 pub mod job;
+pub mod job_report;
 pub mod judge;
 pub mod ledger;
 pub mod measure;
