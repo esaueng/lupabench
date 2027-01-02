@@ -271,7 +271,7 @@ def astray(now, edit, part, larger=None):
             # Not in this size, or what it takes away is gone.
             continue
         # The same step is added last here, and somewhere in between in the design. That is no other edit.
-        if "add" in edit and "add" in other and all(f in part["features"] for f in made["features"]):
+        if "add" in edit and "add" in other and len(made["features"]) == len(part["features"]) and all(f in part["features"] for f in made["features"]):
             continue
         yield f"{other['id']} {ANOTHER}", made
 

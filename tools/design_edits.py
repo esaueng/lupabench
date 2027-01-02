@@ -21,8 +21,9 @@ import step_edges
 from suites import encode, write_suite
 
 FORMAT = "lupabench.edit-plan/1"
-# An edit in a row goes by its place there, because the same one can come again: `clevis--r1--r2` is the clevis after the first two.
-PLACE = re.compile(r"r[0-9]+")
+# An edit in a row goes by its place there, because the same one can come again: `clevis--r1--r2` is the clevis after the first two. The job with all of
+# them is `clevis--row`.
+PLACE = re.compile(r"r[0-9]+|row")
 # How far an edit can go, as a share of what the design says. Below zero it goes the other way.
 FARTHEST = 2
 # The design with sizes of its own can be in this folder, beside the one that has the edits.
@@ -62,7 +63,7 @@ def read(path):
         raise design.DesignError(f"{doc['id']} is not {source['id']} in another size, so it cannot have its edits")
     edits = {edit["id"]: edit for edit in source["edits"]}
     if taken := [name for name in edits if PLACE.fullmatch(name)]:
-        raise design.DesignError(f"{source['id']} has an edit {taken[0]}, which is the name of a place in a row")
+        raise design.DesignError(f"{source['id']} has an edit {taken[0]}, which is the name of a row or of a place in one")
     for one in (*design.items(plan["alone"], "alone"), *design.items(plan["row"], "the row")):
         design.fields(one, "an edit of a plan", ("edit",), ("share", "back"))
         if one["edit"] not in edits:
@@ -200,7 +201,7 @@ def answered(path, doc, asked):
     file = path.parent / "answers" / path.name
     saved = json.loads(file.read_bytes())["parts"] if file.is_file() else {}
     there = {name: (saved[name], history, direct) for history, direct in settle.forms(doc, asked) if (name := history["id"]) in saved}
-    good = {name: answer for name, (answer, history, direct) in there.items() if settle.intact(answer) and settle.fresh(answer, history, direct)}
+    good = {name: answer for name, (answer, history, direct) in there.items() if type(answer) is dict and settle.intact(answer) and settle.fresh(answer, history, direct)}
     return good, {*there} - {*good}
 
 

@@ -182,8 +182,9 @@ class Plans(Case):
             with self.subTest(words):
                 found = design_edits.checked(self.write(PLAN | change, HOLED))
                 self.assertTrue(any(words in line for line in found), found)
-        edits = [*POST["edits"], RAISED("r2", "tall + 1")]
-        self.assertIn("which is the name of a place in a row", design_edits.checked(self.write(PLAN, POST | dict(edits=edits)))[0])
+        for name in "r2", "row":
+            edits = [*POST["edits"], RAISED(name, "tall + 1")]
+            self.assertIn(f"has an edit {name}, which is the name of a row or of a place in one", design_edits.checked(self.write(PLAN, POST | dict(edits=edits)))[0])
 
     def test_the_mistakes_of_an_edit(self):
         """It is not done, goes too far, or another one is done in its place. What the design itself is counts as well."""
@@ -216,6 +217,11 @@ class Plans(Case):
         planted = lambda k: {what: made for what, made in settle.mistakes(doc, k, design_edits.asked(plan)) if what.endswith("is done instead")}
         self.assertEqual([*planted(1)], [f"{name} is done instead" for name in ("taller", "lower", "wider", "no-holes", "peg")])
         self.assertEqual({f["name"] for f in planted(1)["peg is done instead"]["features"]}, {"post", "hole", "holes", "peg"})
+        # One that adds only some of the steps is another edit as well. One that adds the same is not.
+        both = dict(id="both", add=[*HOLED["edits"][-2]["add"], *peg["add"]])
+        doc, plan = design_edits.read(self.write(PLAN | dict(row=[dict(edit="both")]), HOLED | dict(edits=[*HOLED["edits"], peg, both, both | dict(id="again")])))
+        self.assertEqual([*planted(1)], [f"{name} is done instead" for name in ("taller", "lower", "wider", "no-holes", "knob", "peg")])
+        doc, plan = design_edits.read(self.write(PLAN | dict(row=row), HOLED | dict(edits=[*HOLED["edits"], peg])))
         # The knob is there by now, so it cannot come again.
         self.assertEqual([*planted(4)], [f"{name} is done instead" for name in ("taller", "lower", "wider", "peg")])
 
@@ -280,6 +286,11 @@ class Files(Case):
         saved["parts"]["post--taller"]["volume"] += 1
         settle.kept(self.path).write_text(json.dumps(saved))
         self.assertEqual({key: why for key, (_, why) in self.found().items()}, {"post--taller": old, "post--row": None})
+        # Whatever is in the file, the other jobs come.
+        for some in None, [], "right", {}, dict(volume=1):
+            saved["parts"]["post--taller"] = some
+            settle.kept(self.path).write_text(json.dumps(saved))
+            self.assertEqual({key: why for key, (_, why) in self.found().items()}, {"post--taller": old, "post--row": None})
 
     def test_one_file_that_is_not_there(self):
         """The jobs of the other designs come all the same."""
